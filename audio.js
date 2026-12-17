@@ -183,9 +183,16 @@ export class SoundEngine {
     this._osc('sawtooth', 145, 52, 0.22, 0.12);
   }
 
-  roll() {
-    this._noiseBurst(0.24, 340, 0.9, 0.13, 180);
-    this._osc('sine', 120, 68, 0.18, 0.05);
+  roll(stone = false, wet = false) {
+    // 1. Crisp cloth & air whoosh on takeoff
+    this._noiseBurst(0.22, 620, 0.85, 0.14, 210, 0);
+    this._osc('sine', 135, 62, 0.16, 0.045, 0);
+    // 2. Subtle armored plate & leather rustle mid-roll
+    this._osc('triangle', 1180, 920, 0.075, 0.018, 0.10);
+    this._osc('sine', 1640, 1380, 0.065, 0.014, 0.26);
+    // 3. Muffled shoulder-ground scuff / wet splash delayed into roll contact
+    this._noiseBurst(0.18, wet ? 1150 : stone ? 720 : 320, wet ? 0.7 : 1.15, wet ? 0.12 : 0.11, wet ? 460 : 140, 0.13);
+    this._osc('sine', 105, 44, 0.15, 0.055, 0.13);
   }
 
   step(stone = false) {

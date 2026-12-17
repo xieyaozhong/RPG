@@ -1,6 +1,6 @@
 // Core game loop, Souls-like combat, multi-enemy AI, quests, bonfire progression & UI for Ashen Hollow.
 import * as T from 'three';
-import { SoundEngine } from './audio.js?v=5';
+import { SoundEngine } from './audio.js?v=6';
 import { WORLD, createPalette, createSoftTexture, buildHero, buildWolf, buildSentinel, buildWorld } from './models.js?v=5';
 import { createPostFX } from './postfx.js?v=5';
 
@@ -183,11 +183,11 @@ const effects = [];
 const particles = [];
 const projectiles = [];
 
-function spawnRing(x, y, z, color, startScale, endScale, dur = 0.42) {
+function spawnRing(x, y, z, color, startScale, endScale, dur = 0.42, opacity = 0.9, hdr = 1.65) {
   const m = new T.MeshBasicMaterial({
-    color: new T.Color(color).multiplyScalar(1.65),
+    color: new T.Color(color).multiplyScalar(hdr),
     transparent: true,
-    opacity: 0.9,
+    opacity,
     blending: T.AdditiveBlending,
     depthWrite: false,
     side: T.DoubleSide,
@@ -197,7 +197,7 @@ function spawnRing(x, y, z, color, startScale, endScale, dur = 0.42) {
   o.position.set(x, y + 0.08, z);
   o.scale.setScalar(startScale);
   scene.add(o);
-  effects.push({ o, t: dur, dur, s0: startScale, s1: endScale, kind: 'ring' });
+  effects.push({ o, t: dur, dur, s0: startScale, s1: endScale, baseOp: opacity, kind: 'ring' });
 }
 
 function spawnSlash(x, y, z, heading, color, heavy = false, flip = false, tilt = 0) {
@@ -248,9 +248,46 @@ function spawnParticles(x, y, z, color, count = 10, speed = 3.2, size = 0.22, gr
   }
 }
 
+// Grounded non-HDR dust / rain-spray puffs (NormalBlending so dirt doesn't glow like sparks)
+function spawnDust(x, y, z, dirX = 0, dirZ = 0, count = 6, size = 0.34, wet = false) {
+  const col = wet ? 0x9ab2c0 : 0x9c9686;
+  const baseOp = wet ? 0.34 : 0.38;
+  for (let i = 0; i < count; i++) {
+    const spread = (Math.random() - 0.5) * 2.1;
+    const baseAng = dirX || dirZ ? Math.atan2(dirZ, dirX) : Math.random() * Math.PI * 2;
+    const a = baseAng + spread;
+    const sp = 0.8 + Math.random() * 1.9;
+    const m = new T.SpriteMaterial({
+      map: softTex,
+      color: col,
+      transparent: true,
+      opacity: baseOp,
+      depthWrite: false
+    });
+    const spMesh = new T.Sprite(m);
+    spMesh.position.set(x + (Math.random() - 0.5) * 0.28, y + Math.random() * 0.12, z + (Math.random() - 0.5) * 0.28);
+    spMesh.scale.setScalar(size * (0.7 + Math.random() * 0.65));
+    scene.add(spMesh);
+    const life = 0.28 + Math.random() * 0.24;
+    particles.push({
+      o: spMesh,
+      vx: Math.cos(a) * sp,
+      vy: 0.45 + Math.random() * (wet ? 1.15 : 0.65),
+      vz: Math.sin(a) * sp,
+      g: wet ? 3.8 : 0.55,
+      t: life,
+      dur: life,
+      smoke: true,
+      grow: wet ? 0.22 : 0.68,
+      baseOp
+    });
+  }
+}
+
 // Floating world-space damage numbers & projected helper
 const tmpProj = new T.Vector3();
 const tmpLerp = new T.Vector3();
+const tmpRollVec = new T.Vector3();
 function projectToScreen(x, y, z) {
   tmpProj.set(x, y, z).project(camera);
   return {
@@ -530,8 +567,13 @@ let currentArea = '';
 
 let staminaDelay = 0;
 let rollTimer = 0;
-const ROLL_DUR = 0.54;
+const ROLL_DUR = 0.50;
+let rollRecover = 0;
+const ROLL_RECOVER_DUR = 0.16;
 let rollX = 0, rollZ = 1;
+let rollTrailAcc = 0;
+let rollLanded = false;
+let rollEvaded = false;
 let blocking = false;
 let parryTimer = 0;
 let staggerTimer = 0;
@@ -721,6 +763,16 @@ function restorePlayerAtBonfire() {
   player.o.rotation.y = player.heading;
   player.hit = 0;
   rollTimer = 0;
+  rollRecover = 0;
+  rollTrailAcc = 0;
+  rollLanded = false;
+  rollEvaded = false;
+  player.rig.body.rotation.set(0, 0, 0);
+  player.rig.body.position.set(0, 0, 0);
+  player.rig.head.position.set(0, 1.72, 0);
+  player.rig.torso.position.set(0, 0.98, 0);
+  player.rig.pelvis.position.set(0, 0.88, 0);
+  player.rig.pelvis.rotation.x = 0;
   atkState = null;
   blocking = false;
   parryTimer = 0;
@@ -797,6 +849,7 @@ function updateHud(force = false) {
 
   if (ui.slots.lock) ui.slots.lock.el.classList.toggle('active', Boolean(lockedEnemy));
   if (ui.slots.block) ui.slots.block.el.classList.toggle('active', blocking || parryTimer > 0);
+  if (ui.slots.roll) ui.slots.roll.el.classList.toggle('active', rollTimer > 0);
   if (ui.slots.spell) {
     ui.slots.spell.cd.style.height = `${Math.min(100, (spellCD / SPELL_CD) * 100)}%`;
   }
@@ -1014,8 +1067,25 @@ function showVictory() {
   ui.victoryModal.classList.remove('hidden');
 }
 
-function canAct() {
-  return mode === 'play' && player.hp > 0 && rollTimer <= 0 && !atkState && healTimer <= 0 && staggerTimer <= 0;
+function canAct(act = null) {
+  if (mode !== 'play' || player.hp <= 0 || healTimer > 0 || staggerTimer > 0) return false;
+  if (rollTimer > 0) {
+    // Allow snappy Souls-like cancel during final 0.09s of roll recovery
+    return rollTimer <= 0.09 && (act === 'attack' || act === 'heavy' || act === 'roll' || act === 'block');
+  }
+  if (atkState) {
+    // Allow late attack follow-through roll cancel after hit frame resolves
+    return act === 'roll' && atkState.hitDone && atkState.elapsed >= atkState.hitAt + 0.14;
+  }
+  return true;
+}
+
+function endRollCleanly() {
+  if (rollTimer > 0) {
+    rollTimer = 0;
+    rollRecover = 0;
+    player.rig.body.rotation.x = angleDiff(player.rig.body.rotation.x, 0);
+  }
 }
 
 function requestAction(act) {
@@ -1024,7 +1094,8 @@ function requestAction(act) {
   if (act === 'lock') { cycleLock(true); updateHud(); return; }
   if (act === 'interact') { if (canAct()) interact(); return; }
   if (act === 'block') {
-    if (canAct() && !blocking) {
+    if (canAct('block') && !blocking) {
+      endRollCleanly();
       blocking = true;
       parryTimer = 0.24;
       moveGoal = null;
@@ -1032,7 +1103,7 @@ function requestAction(act) {
     }
     return;
   }
-  if (!canAct()) {
+  if (!canAct(act)) {
     buffer = { act, ttl: 0.26 };
     return;
   }
@@ -1045,16 +1116,26 @@ function executeAction(act) {
   if (act === 'roll') {
     if (!spendStamina(20)) return;
     const dir = inputDir() || { x: Math.sin(player.heading), z: Math.cos(player.heading) };
+    endRollCleanly();
+    atkState = null;
     rollX = dir.x;
     rollZ = dir.z;
     player.heading = Math.atan2(rollX, rollZ);
     rollTimer = ROLL_DUR;
+    rollRecover = 0;
+    rollTrailAcc = 0;
+    rollLanded = false;
+    rollEvaded = false;
     comboStep = 0;
     comboWindow = 0;
-    sfx.roll();
-    spawnParticles(player.x, getHeight(player.x, player.z) + 0.15, player.z, 0x9fa399, 6, 1.5, 0.22, 1.2, 0.35);
+    const py = getHeight(player.x, player.z);
+    const wet = wetFactor > 0.35;
+    sfx.roll(isOnStone(player.x, player.z), wet);
+    spawnDust(player.x, py + 0.08, player.z, -rollX, -rollZ, 8, 0.38, wet);
+    spawnRing(player.x, py + 0.26, player.z, 0xb8c8d6, 0.28, 1.18, 0.22, 0.26, 0.85);
     return;
   }
+  endRollCleanly();
   if (act === 'heal') {
     if (player.potions <= 0) { note('沒有治療藥水了'); return; }
     if (player.hp >= maxHp()) { note('生命值已滿'); return; }
@@ -1254,8 +1335,14 @@ function damageEnemy(e, dmg, opts = {}) {
 
 function hurtPlayer(dmg, attacker, unblockable = false) {
   if (mode !== 'play' || player.hp <= 0) return;
-  // Dodge roll i-frames
-  if (rollTimer > 0.08 && rollTimer < ROLL_DUR - 0.04) return;
+  // Immediate startup dodge-roll i-frames (first 0.36s of 0.50s; final 0.14s recovery punishable)
+  if (rollTimer > ROLL_DUR - 0.36) {
+    if (!rollEvaded) {
+      rollEvaded = true;
+      spawnParticles(player.x, getHeight(player.x, player.z) + 0.65, player.z, 0xc8d8e6, 5, 2.2, 0.14, 1.0, 0.24);
+    }
+    return;
+  }
 
   const py = getHeight(player.x, player.z);
   const facingAttacker = attacker
@@ -1305,6 +1392,7 @@ function hurtPlayer(dmg, attacker, unblockable = false) {
     player.hp = Math.max(0, player.hp - dmg);
     player.hit = 0.26;
     staggerTimer = 0.30;
+    endRollCleanly();
     atkState = null;
     healTimer = 0;
     blocking = false;
@@ -1389,12 +1477,13 @@ function animateActor(a, walking, dt, isPlayer = false) {
   const rotLerp = 1 - Math.exp(-dt * (isPlayer && lockedEnemy ? 16 : 11));
   const damp = Math.exp(-dt * 14);
 
+  const isRolling = isPlayer && rollTimer > 0;
   const dx = a.x - a.lastX;
   const dz = a.z - a.lastZ;
-  if (Math.hypot(dx, dz) > 0.002 && (!isPlayer || (!atkState && !lockedEnemy)) && a.state !== 'windup' && a.state !== 'staggered') {
+  if (Math.hypot(dx, dz) > 0.002 && (!isPlayer || (!atkState && !lockedEnemy && !isRolling)) && a.state !== 'windup' && a.state !== 'staggered') {
     a.heading = Math.atan2(dx, dz);
   }
-  a.o.rotation.y += angleDiff(a.heading, a.o.rotation.y) * rotLerp;
+  a.o.rotation.y += angleDiff(a.heading, a.o.rotation.y) * (isRolling ? 1 - Math.exp(-dt * 28) : rotLerp);
   a.lastX = a.x;
   a.lastZ = a.z;
 
@@ -1475,50 +1564,71 @@ function animateActor(a, walking, dt, isPlayer = false) {
   if (r.jaw) r.jaw.rotation.x = atkBell * 0.48 + (a.state === 'windup' ? 0.35 : 0) + Math.max(0, Math.sin(t * 2.4)) * 0.04;
   if (r.tail) r.tail.rotation.y = Math.sin(t * 4.2 + a.x) * 0.18 + stride * 0.16;
 
-  if (r.cape) {
-    const p = r.cape.mesh.geometry.attributes.position;
-    const b = r.cape.base;
-    const cols = r.cape.cols;
-    const wind = walking ? 0.24 : 0.05;
-    for (let i = 0; i < p.count; i++) {
-      const v = Math.floor(i / (cols + 1)) / r.cape.rows;
-      const u = (i % (cols + 1)) / cols;
-      p.setXYZ(
-        i,
-        b[i * 3] + Math.sin(t * 4.2 + v * 4.0) * v * 0.04,
-        b[i * 3 + 1] + Math.sin(t * 5.0 + u * 4.0) * v * 0.024,
-        b[i * 3 + 2] - v * wind + Math.sin(t * 5.2 + v * 5.0 + u * 8.0) * v * 0.065
-      );
-    }
-    p.needsUpdate = true;
-    r.cape.mesh.geometry.computeVertexNormals();
-  }
-  if (r.scarf) {
-    const p = r.scarf.mesh.geometry.attributes.position;
-    const b = r.scarf.base;
-    const cols = r.scarf.cols;
-    const gust = walking ? (isPlayer && keys.shift ? 0.52 : 0.34) : 0.10;
-    for (let i = 0; i < p.count; i++) {
-      const v = Math.floor(i / (cols + 1)) / r.scarf.rows;
-      p.setXYZ(
-        i,
-        b[i * 3] - v * gust * 0.45 + Math.sin(t * 7.2 + v * 5.5) * v * 0.085,
-        b[i * 3 + 1] + v * gust * 0.28 + Math.cos(t * 6.4 + v * 4.8) * v * 0.045,
-        b[i * 3 + 2] - v * gust + Math.sin(t * 8.4 + v * 6.8) * v * 0.095
-      );
-    }
-    p.needsUpdate = true;
-    r.scarf.mesh.geometry.computeVertexNormals();
-  }
+  // Center-of-mass diagonal combat shoulder roll (anticipation -> tight tuck -> lunge catch)
+  let rollTuckAmt = 0;
+  let rollFlare = 0;
+  if (isRolling) {
+    const p = T.MathUtils.clamp(1 - rollTimer / ROLL_DUR, 0, 1);
+    const tuckIn = smoothstep(0.0, 0.16, p);
+    const tuckOut = 1 - smoothstep(0.62, 0.88, p);
+    const tuck = tuckIn * tuckOut;
+    const catchPose = smoothstep(0.62, 0.82, p) * (1 - smoothstep(0.88, 1.0, p));
+    rollTuckAmt = tuck;
+    rollFlare = smoothstep(0.55, 0.92, p) * (1 - smoothstep(0.92, 1.0, p) * 0.4);
 
-  // Dodge roll tumble
-  if (isPlayer && rollTimer > 0) {
-    const p = 1 - rollTimer / ROLL_DUR;
-    a.o.rotation.y = Math.atan2(rollX, rollZ);
-    r.body.rotation.x = p * Math.PI * 2;
-    r.body.position.y = 0.62 * Math.sin(p * Math.PI);
-    for (const l of r.legs) { l.hip.rotation.x = -0.9; l.knee.rotation.x = 1.25; }
-    for (const ar of r.arms) ar.shoulder.rotation.x = -0.8;
+    // Weighted S-curve spin (crisp acceleration into shoulder roll, controlled finish into 2*PI)
+    const spT = smoothstep(0.08, 0.84, p);
+    const spin = (spT * 0.55 + spT * spT * (3 - 2 * spT) * 0.45) * Math.PI * 2;
+    const bank = -0.34 * tuck; // drop shield-protected left shoulder slightly for martial diagonal roll
+    const twist = -0.22 * tuck;
+
+    // Bend torso & keep sibling head locked smoothly onto the gorget collar
+    const crouch = (smoothstep(0.0, 0.14, p) * (1 - tuck) + catchPose) * 0.42;
+    const tx = 0.78 * tuck + crouch;
+    r.pelvis.position.set(0, 0.88 - 0.03 * tuck - catchPose * 0.16, -0.03 * tuck);
+    r.pelvis.rotation.x = -0.26 * tuck + catchPose * 0.14;
+    r.pelvis.rotation.y = 0.18 * catchPose;
+    r.torso.position.set(0, 0.98 - 0.06 * tuck - catchPose * 0.16, 0.04 * tuck);
+    r.torso.rotation.x = tx;
+    r.torso.rotation.y = 0.22 * tuck - 0.16 * catchPose;
+    r.head.position.set(0, r.torso.position.y + 0.74 * Math.cos(tx), r.torso.position.z + 0.74 * Math.sin(tx));
+    r.head.rotation.x = tx + 0.52 * tuck - catchPose * 0.26;
+    r.head.rotation.y = -0.34 * tuck;
+
+    // Tight tucked legs during roll -> staggered heroic 3-point catch on landing
+    r.legs[0].hip.rotation.x = -1.48 * tuck + 0.54 * catchPose;
+    r.legs[0].knee.rotation.x = 2.22 * tuck + 0.72 * catchPose;
+    r.legs[0].foot.rotation.x = 0.36 * tuck - 0.28 * catchPose;
+    r.legs[1].hip.rotation.x = -1.52 * tuck - 0.84 * catchPose;
+    r.legs[1].knee.rotation.x = 2.25 * tuck + 1.18 * catchPose;
+    r.legs[1].foot.rotation.x = 0.36 * tuck - 0.34 * catchPose;
+
+    // Sword arm pulls blade cleanly backward beside hip; shield arm hugs across chest
+    r.arms[0].shoulder.rotation.x = 0.62 * tuck + 0.42 * catchPose;
+    r.arms[0].shoulder.rotation.y = 0.25 * tuck;
+    r.arms[0].shoulder.rotation.z = -0.32 * tuck - 0.36 * catchPose;
+    r.arms[0].elbow.rotation.x = -1.32 * tuck - 0.45 * catchPose;
+    if (r.sword) {
+      r.sword.rotation.x = Math.PI / 2 + (Math.PI * 0.46) * (tuck + catchPose * 0.55);
+      r.sword.rotation.z = -0.35 * tuck;
+    }
+    r.arms[1].shoulder.rotation.x = -1.28 * tuck - 0.72 * catchPose;
+    r.arms[1].shoulder.rotation.y = -0.68 * tuck - 0.32 * catchPose;
+    r.arms[1].shoulder.rotation.z = 0.22 * tuck + 0.26 * catchPose;
+    r.arms[1].elbow.rotation.x = -1.28 * tuck - 0.62 * catchPose;
+
+    // Exact center-of-mass pivot compensation (head never sinks underground!)
+    const spinBlend = smoothstep(0.06, 0.20, p) * (1 - smoothstep(0.72, 0.90, p));
+    const pivotY = 0.86 + 0.14 * tuck;
+    const pivotZ = 0.24 * tuck;
+    const crouchDrop = smoothstep(0.0, 0.14, p) * (1 - spinBlend) * 0.18 + catchPose * 0.16;
+    const targetComY = T.MathUtils.lerp(pivotY - crouchDrop, 0.78 + 0.10 * Math.sin(p * Math.PI), spinBlend);
+    r.body.rotation.set(spin, twist, bank);
+    tmpRollVec.set(0, pivotY, pivotZ).applyEuler(r.body.rotation);
+    r.body.position.set(-tmpRollVec.x, targetComY - tmpRollVec.y, -tmpRollVec.z);
+
+    // Subtle flattened/widened contact shadow while close to cobblestones
+    a.sh.scale.setScalar((0.50 / 0.48) * (1 + tuck * 0.28 + catchPose * 0.10));
   } else if (a.state === 'windup') {
     r.torso.rotation.x = wolf ? -0.22 : -0.18;
     r.arms.forEach((ar, idx) => {
@@ -1536,8 +1646,85 @@ function animateActor(a, walking, dt, isPlayer = false) {
     r.body.rotation.z = Math.sin(t * 38) * 0.08;
     r.body.rotation.x = -0.09;
   } else {
-    r.body.rotation.x *= damp;
+    // Wrap X angle into [-PI, PI] before damping so ending a 2*PI roll never spins backward!
+    r.body.rotation.x = angleDiff(r.body.rotation.x, 0) * damp;
     r.body.rotation.z *= damp;
+  }
+
+  // Always smoothly restore player joint offsets when not rolling (even during hit-stun interrupt!)
+  if (isPlayer && !isRolling) {
+    r.body.rotation.y *= damp;
+    r.body.position.x *= damp;
+    r.body.position.z *= damp;
+    const rec = rollRecover > 0 ? smoothstep(0, ROLL_RECOVER_DUR, rollRecover) : 0;
+    rollFlare = rec * 0.55;
+    if (rec > 0 && !walking && !atkState && a.hit <= 0) {
+      r.torso.rotation.x += rec * 0.32;
+      r.legs[0].hip.rotation.x += rec * 0.30;
+      r.legs[0].knee.rotation.x += rec * 0.42;
+      r.legs[1].hip.rotation.x -= rec * 0.44;
+      r.legs[1].knee.rotation.x += rec * 0.62;
+      r.body.position.y -= rec * 0.12;
+    }
+    const posLerp = 1 - Math.exp(-dt * 18);
+    r.pelvis.position.x += (0 - r.pelvis.position.x) * posLerp;
+    r.pelvis.position.y += (0.88 - rec * 0.08 - r.pelvis.position.y) * posLerp;
+    r.pelvis.position.z += (0 - r.pelvis.position.z) * posLerp;
+    r.pelvis.rotation.x *= damp;
+    r.torso.position.x += (0 - r.torso.position.x) * posLerp;
+    r.torso.position.y += (0.98 - rec * 0.08 - r.torso.position.y) * posLerp;
+    r.torso.position.z += (0 - r.torso.position.z) * posLerp;
+    r.head.position.x += (0 - r.head.position.x) * posLerp;
+    r.head.position.y += (1.72 - rec * 0.12 - r.head.position.y) * posLerp;
+    r.head.position.z += (rec * 0.20 - r.head.position.z) * posLerp;
+    const shS = a.sh.scale.x + ((0.50 / 0.48) - a.sh.scale.x) * posLerp;
+    a.sh.scale.setScalar(shS);
+  }
+
+  // Update cape & scarf AFTER roll pose so collar tracks torso bend and wraps tightly mid-roll
+  if (r.cape) {
+    const p = r.cape.mesh.geometry.attributes.position;
+    const b = r.cape.base;
+    const cols = r.cape.cols;
+    const tx = isPlayer && (isRolling || rollRecover > 0) ? r.torso.rotation.x : 0;
+    const anchorY = isPlayer ? (r.torso.position.y - 0.98) + 0.64 * (Math.cos(tx) - 1) : 0;
+    const anchorZ = isPlayer ? r.torso.position.z + 0.64 * Math.sin(tx) : 0;
+    const wrap = rollTuckAmt;
+    const wind = isRolling ? 0.48 + rollFlare * 0.35 : walking ? 0.24 : 0.05 + rollFlare * 0.28;
+    for (let i = 0; i < p.count; i++) {
+      const v = Math.floor(i / (cols + 1)) / r.cape.rows;
+      const u = (i % (cols + 1)) / cols;
+      const wrapY = wrap * v * 0.62;
+      const wrapZ = wrap * v * 0.26;
+      p.setXYZ(
+        i,
+        b[i * 3] * (1 - wrap * 0.28 * v) + Math.sin(t * 4.2 + v * 4.0) * v * 0.04,
+        b[i * 3 + 1] + anchorY + wrapY + Math.sin(t * 5.0 + u * 4.0) * v * 0.024,
+        b[i * 3 + 2] + anchorZ + wrapZ - v * wind + Math.sin(t * (isRolling ? 12 : 5.2) + v * 5.0 + u * 8.0) * v * (isRolling ? 0.035 : 0.065)
+      );
+    }
+    p.needsUpdate = true;
+    r.cape.mesh.geometry.computeVertexNormals();
+  }
+  if (r.scarf) {
+    const p = r.scarf.mesh.geometry.attributes.position;
+    const b = r.scarf.base;
+    const cols = r.scarf.cols;
+    const tx = isRolling || rollRecover > 0 ? r.torso.rotation.x : 0;
+    const anchorY = (r.torso.position.y - 0.98) + 0.63 * (Math.cos(tx) - 1);
+    const anchorZ = r.torso.position.z + 0.63 * Math.sin(tx);
+    const gust = isRolling ? 0.62 + rollFlare * 0.35 : walking ? (isPlayer && keys.shift ? 0.52 : 0.34) : 0.10 + rollFlare * 0.42;
+    for (let i = 0; i < p.count; i++) {
+      const v = Math.floor(i / (cols + 1)) / r.scarf.rows;
+      p.setXYZ(
+        i,
+        b[i * 3] - v * gust * 0.45 + Math.sin(t * 7.2 + v * 5.5) * v * 0.085,
+        b[i * 3 + 1] + anchorY + rollTuckAmt * v * 0.48 + v * gust * 0.28 + Math.cos(t * 6.4 + v * 4.8) * v * 0.045,
+        b[i * 3 + 2] + anchorZ + rollTuckAmt * v * 0.18 - v * gust + Math.sin(t * (isRolling ? 14 : 8.4) + v * 6.8) * v * 0.095
+      );
+    }
+    p.needsUpdate = true;
+    r.scarf.mesh.geometry.computeVertexNormals();
   }
 
   placeActor(a);
@@ -2208,10 +2395,10 @@ function loop(now) {
     comboWindow = Math.max(0, comboWindow - dt);
     shake = Math.max(0, shake - dt);
 
-    // Consume buffered action when ready
+    // Consume buffered action when ready (respecting roll/attack cancel windows)
     if (buffer) {
       buffer.ttl -= dt;
-      if (canAct()) {
+      if (canAct(buffer.act)) {
         const nextAct = buffer.act;
         buffer = null;
         executeAction(nextAct);
@@ -2247,9 +2434,38 @@ function loop(now) {
     const moving = Math.hypot(dx, dz) > 0.08;
 
     if (rollTimer > 0) {
+      const p = T.MathUtils.clamp(1 - rollTimer / ROLL_DUR, 0, 1);
+      // Explosive burst -> fast shoulder glide -> weighty foot-plant deceleration (~4.4m total)
+      const rollSpeed = p < 0.14
+        ? T.MathUtils.lerp(8.5, 12.2, p / 0.14)
+        : p < 0.56
+          ? T.MathUtils.lerp(12.2, 9.6, (p - 0.14) / 0.42)
+          : T.MathUtils.lerp(9.6, 3.0, smoothstep(0.56, 1.0, p));
+      moveActor(player, rollX * dt * rollSpeed, rollZ * dt * rollSpeed, false);
+
+      const py = getHeight(player.x, player.z);
+      const wet = wetFactor > 0.35;
+      if (p > 0.18 && p < 0.62) {
+        rollTrailAcc += dt;
+        if (rollTrailAcc >= 0.075) {
+          rollTrailAcc = 0;
+          spawnDust(player.x, py + 0.06, player.z, -rollX, -rollZ, 2, 0.28, wet);
+        }
+      }
+      if (!rollLanded && p >= 0.74) {
+        rollLanded = true;
+        spawnDust(player.x, py + 0.07, player.z, rollX, rollZ, 6, 0.32, wet);
+        sfx.step(isOnStone(player.x, player.z));
+        shake = Math.max(shake, 0.045);
+      }
+
       rollTimer = Math.max(0, rollTimer - dt);
-      moveActor(player, rollX * dt * 8.4, rollZ * dt * 8.4, false);
+      if (rollTimer === 0) {
+        rollRecover = ROLL_RECOVER_DUR;
+        player.rig.body.rotation.x = angleDiff(player.rig.body.rotation.x, 0);
+      }
     } else if (staggerTimer <= 0) {
+      if (rollRecover > 0) rollRecover = Math.max(0, rollRecover - dt);
       const sprinting = keys.shift && moving && player.stamina > 1 && !atkState && healTimer <= 0 && !blocking;
       if (sprinting) {
         player.stamina = Math.max(0, player.stamina - dt * 19);
@@ -2412,7 +2628,7 @@ function loop(now) {
     const p = 1 - Math.max(0, e.t / e.dur);
     if (e.kind === 'ring') {
       e.o.scale.setScalar(T.MathUtils.lerp(e.s0, e.s1, p));
-      e.o.material.opacity = (1 - p) * 0.88;
+      e.o.material.opacity = (1 - p) * (e.baseOp ?? 0.88);
     } else if (e.kind === 'slash') {
       e.o.rotation.y += e.spin * dt;
       e.o.material.opacity = (1 - p) * 0.88;
@@ -2432,8 +2648,8 @@ function loop(now) {
     pt.o.position.x += pt.vx * dt;
     pt.o.position.y += pt.vy * dt;
     pt.o.position.z += pt.vz * dt;
-    if (pt.smoke) pt.o.scale.addScalar(dt * 0.42);
-    pt.o.material.opacity = Math.max(0, (pt.t / pt.dur) * (pt.smoke ? 0.24 : 1));
+    if (pt.smoke) pt.o.scale.addScalar(dt * (pt.grow ?? 0.42));
+    pt.o.material.opacity = Math.max(0, (pt.t / pt.dur) * (pt.baseOp ?? (pt.smoke ? 0.24 : 1)));
     if (pt.t <= 0) {
       scene.remove(pt.o);
       pt.o.material.dispose();
@@ -2459,7 +2675,8 @@ function loop(now) {
     const mix = lockedEnemy && !lockedEnemy.dead ? 0.26 : 0;
     const tx = player.x + (lockedEnemy ? (lockedEnemy.x - player.x) * mix : 0);
     const tz = player.z + (lockedEnemy ? (lockedEnemy.z - player.z) * mix : 0);
-    tmpLerp.set(tx, getHeight(player.x, player.z) * 0.72 + (camera.zoom - 0.9) * 0.26, tz);
+    const rollDip = rollTimer > 0 ? Math.sin((1 - rollTimer / ROLL_DUR) * Math.PI) * 0.16 : 0;
+    tmpLerp.set(tx, getHeight(player.x, player.z) * 0.72 + (camera.zoom - 0.9) * 0.26 - rollDip, tz);
     camTarget.lerp(tmpLerp, camLerp);
     const j = shake > 0 ? Math.sin(simTime * 95) * shake * 0.38 : 0;
     camera.position.set(camTarget.x + 19 + j, camTarget.y + 23 + j * 0.45, camTarget.z + 19 - j);

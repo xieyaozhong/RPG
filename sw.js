@@ -1,4 +1,4 @@
-const CACHE = 'ashen-hollow-pwa-v5';
+const CACHE = 'ashen-hollow-pwa-v6';
 const ROOT = new URL('./', self.location.href);
 const THREE_PREFIX = 'https://cdn.jsdelivr.net/npm/three@0.160.1/';
 const ENGINE = `${THREE_PREFIX}build/three.module.js`;
@@ -6,12 +6,12 @@ const CORE = [
   './',
   './index.html',
   './styles.css?v=5',
-  './game.js?v=5',
+  './game.js?v=6',
   './models.js?v=5',
   './characters.js?v=5',
   './textures.js?v=5',
   './postfx.js?v=5',
-  './audio.js?v=5',
+  './audio.js?v=6',
   './manifest.webmanifest',
   './icons/apple-touch-icon.png',
   './icons/icon-192.png',
