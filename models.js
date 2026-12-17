@@ -1,6 +1,20 @@
-// Procedural textures, articulated 3D character rigs (Knight, Werewolf, Hollow Sentinel),
-// and batched dark-fantasy world builder for Ashen Hollow.
+// Upgraded sculpted 3D dark-fantasy world builder for Ashen Hollow:
+// Half-timbered Tudor cottages, arched masonry bridge, coiled-sword bonfire,
+// Gothic rune boss plaza, battlemented watchtower, ruined shrines, & organic instanced nature.
 import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js';
+import {
+  makeRand,
+  createSoftTexture,
+  createPalette,
+  createSurfaceTexture,
+  createPlazaTexture,
+  createWindowTexture,
+  createEmberBedTexture,
+  createFlameTexture
+} from './textures.js?v=4';
+import { buildHero, buildWolf, buildSentinel } from './characters.js?v=4';
+
+export { createSoftTexture, createPalette, buildHero, buildWolf, buildSentinel };
 
 export const WORLD = {
   bonfire: { x: -12.0, z: 9.6 },
@@ -13,694 +27,207 @@ export const WORLD = {
   ]
 };
 
-function makeRand(seed) {
-  let k = seed >>> 0;
-  return () => {
-    k = (Math.imul(k, 1664525) + 1013904223) >>> 0;
-    return k / 4294967296;
-  };
-}
-
-export function createSoftTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d');
-  const r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-  r.addColorStop(0, 'rgba(255,255,255,1)');
-  r.addColorStop(0.28, 'rgba(255,255,255,0.48)');
-  r.addColorStop(0.62, 'rgba(255,255,255,0.14)');
-  r.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = r;
-  g.fillRect(0, 0, 128, 128);
-  return new T.CanvasTexture(c);
-}
-
-function makeSurfaceTexture(kind, maxAniso) {
-  const c = document.createElement('canvas');
-  c.width = c.height = 384; // Crisp + fast startup (44% fewer pixels than 512, generated once per kind)
-  const q = c.getContext('2d');
-  const n = c.width;
-  const im = q.createImageData(n, n);
-  const hash = (x, y) => {
-    const v = Math.sin(x * 127.1 + y * 311.7 + 41.3) * 43758.5453;
-    return v - Math.floor(v);
-  };
-  const noise = (x, y, s) => {
-    const a = Math.floor(x / s);
-    const b = Math.floor(y / s);
-    let u = x / s - a;
-    let v = y / s - b;
-    u = u * u * (3 - 2 * u);
-    v = v * v * (3 - 2 * v);
-    return (hash(a, b) * (1 - u) + hash(a + 1, b) * u) * (1 - v) +
-      (hash(a, b + 1) * (1 - u) + hash(a + 1, b + 1) * u) * v;
-  };
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      const a = noise(x, y, 72) * 0.46 + noise(x, y, 24) * 0.26 + noise(x, y, 7) * 0.19 + noise(x, y, 2) * 0.09;
-      const b = hash(x, y) * 16 - 8;
-      const k = (y * n + x) * 4;
-      const rgb = kind === 'earth'
-        ? [62 + a * 64, 59 + a * 56, 39 + a * 42]
-        : kind === 'slate'
-          ? [34 + a * 50, 41 + a * 54, 46 + a * 56]
-          : kind === 'timber'
-            ? [54 + a * 76, 39 + a * 54, 27 + a * 36]
-            : [78 + a * 82, 77 + a * 77, 70 + a * 69];
-      if (kind === 'earth' && noise(x + 400, y, 52) > 0.58) {
-        rgb[0] -= 13;
-        rgb[1] += 5;
-        rgb[2] -= 4;
-      }
-      im.data[k] = Math.max(0, Math.min(255, rgb[0] + b));
-      im.data[k + 1] = Math.max(0, Math.min(255, rgb[1] + b));
-      im.data[k + 2] = Math.max(0, Math.min(255, rgb[2] + b));
-      im.data[k + 3] = 255;
-    }
-  }
-  q.putImageData(im, 0, 0);
-
-  const line = (x1, y1, x2, y2, col, w) => {
-    q.strokeStyle = col;
-    q.lineWidth = w;
-    q.beginPath();
-    q.moveTo(x1, y1);
-    q.lineTo(x2, y2);
-    q.stroke();
-  };
-
-  if (kind === 'stone' || kind === 'slate') {
-    const sy = kind === 'slate' ? 32 : 48;
-    const sx = kind === 'slate' ? 48 : 96;
-    for (let row = -1; row < n / sy + 1; row++) {
-      const y = row * sy;
-      for (let col = -1; col < n / sx + 1; col++) {
-        const x = col * sx + (row % 2) * sx * 0.5;
-        const d = hash(col, row);
-        q.fillStyle = `rgba(${d > 0.5 ? '210,202,174' : '12,15,15'},${0.05 + Math.abs(d - 0.5) * 0.16})`;
-        q.fillRect(x + 2, y + 2, sx - 4, sy - 4);
-        line(x, y, x + sx, y, '#242829', 3);
-        line(x, y, x, y + sy, '#272827', 2.5);
-        line(x + 2, y + 2, x + sx - 2, y + 2, '#93908466', 1.5);
-      }
-    }
-  } else if (kind === 'timber') {
-    for (let j = 0; j < 110; j++) {
-      const y = hash(j, 10) * n;
-      q.strokeStyle = j % 3 ? '#201a1640' : '#b0956a44';
-      q.lineWidth = 0.5 + hash(j, 11) * 1.6;
-      q.beginPath();
-      q.moveTo(0, y);
-      q.bezierCurveTo(110, y + hash(j, 20) * 11, 250, y - hash(j, 30) * 12, n, y + 2);
-      q.stroke();
-    }
-    for (let y = 0; y < n; y += 48) {
-      line(0, y, n, y, '#241c17', 3);
-      line(0, y + 2, n, y + 2, '#a88a6655', 1.5);
-    }
-  } else if (kind === 'earth') {
-    for (let j = 0; j < 3200; j++) {
-      const x = hash(j, 71) * n;
-      const y = hash(j, 73) * n;
-      const l = 1 + hash(j, 79) * 4;
-      q.strokeStyle = j % 4 === 0 ? '#9c916155' : j % 3 ? '#252d1d66' : '#76815477';
-      q.lineWidth = 1;
-      q.beginPath();
-      q.moveTo(x, y);
-      q.lineTo(x + l, y - l * 0.6);
-      q.stroke();
-    }
-  }
-
-  const t = new T.CanvasTexture(c);
-  t.colorSpace = T.SRGBColorSpace;
-  t.wrapS = t.wrapT = T.RepeatWrapping;
-  t.anisotropy = Math.min(8, maxAniso);
-  return t;
-}
-
-function makeCharMap(kind, maxAniso) {
-  const c = document.createElement('canvas');
-  c.width = c.height = 192;
-  const q = c.getContext('2d');
-  const rand = makeRand(kind.charCodeAt(0) * 131 + 177);
-  q.fillStyle = kind === 'steel' ? '#b3b3b3' : kind === 'wool' ? '#aaa4a3' : kind === 'fur' ? '#a59b8f' : '#aba49a';
-  q.fillRect(0, 0, 192, 192);
-  for (let j = 0; j < 7000; j++) {
-    const x = rand() * 192;
-    const y = rand() * 192;
-    const l = 1 + rand() * 4;
-    q.strokeStyle = rand() < 0.5 ? '#22222222' : '#ffffff29';
-    q.lineWidth = kind === 'fur' ? 0.85 : 0.5;
-    q.beginPath();
-    q.moveTo(x, y);
-    q.lineTo(x + (kind === 'fur' ? l * 0.32 : l), y + (kind === 'fur' ? l * 1.9 : rand() * 1.2));
-    q.stroke();
-  }
-  if (kind === 'wool') {
-    for (let j = 0; j < 192; j += 3) {
-      q.fillStyle = '#22222219';
-      q.fillRect(j, 0, 1, 192);
-      q.fillRect(0, j, 192, 1);
-    }
-  } else if (kind === 'steel') {
-    for (let j = 0; j < 90; j++) {
-      const x = rand() * 192;
-      const y = rand() * 192;
-      q.strokeStyle = '#ffffff36';
-      q.beginPath();
-      q.moveTo(x, y);
-      q.lineTo(x + rand() * 20, y + rand() * 2.5);
-      q.stroke();
-    }
-  }
-  const t = new T.CanvasTexture(c);
-  t.colorSpace = T.SRGBColorSpace;
-  t.wrapS = t.wrapT = T.RepeatWrapping;
-  t.anisotropy = Math.min(4, maxAniso);
-  return t;
-}
-
-export function createPalette(renderer) {
-  const maxAniso = renderer.capabilities.getMaxAnisotropy();
-  const mat = (color, extra = {}) => new T.MeshStandardMaterial({ color, roughness: 0.94, ...extra });
-  const metal = (color, r = 0.36) => new T.MeshStandardMaterial({ color, metalness: 0.72, roughness: r });
-
-  const steelMap = makeCharMap('steel', maxAniso);
-  const woolMap = makeCharMap('wool', maxAniso);
-  const leatherMap = makeCharMap('leather', maxAniso);
-  const furMap = makeCharMap('fur', maxAniso);
-
-  const C = {
-    steel: metal(0x66707a, 0.35),
-    edge: metal(0xb8c0c2, 0.28),
-    darksteel: metal(0x313a43, 0.44),
-    rust: metal(0x463d39, 0.58),
-    rustEdge: metal(0x7c6a5c, 0.46),
-    brass: metal(0xa6894b, 0.38),
-    trim: metal(0x88754a, 0.4),
-    rivet: metal(0xb9a882, 0.32),
-    blade: metal(0xc3cfd4, 0.22),
-    cloth: mat(0x333b47),
-    cape: mat(0x34313d, { side: T.DoubleSide }),
-    redCloth: mat(0x5c363a, { side: T.DoubleSide }),
-    leather: mat(0x49392e),
-    black: mat(0x1f242a),
-    skin: mat(0xb69c83),
-    skinshadow: mat(0x745c4d),
-    fur: mat(0x4a423d),
-    furLight: mat(0x83756a),
-    furDark: mat(0x28282c),
-    fang: mat(0xdccfb4),
-    eyeAmber: new T.MeshBasicMaterial({ color: 0xf0b24d }),
-    eyeCrimson: new T.MeshBasicMaterial({ color: 0xff4b3a }),
-    eyePale: new T.MeshBasicMaterial({ color: 0xe6d48a }),
-    eyeDark: mat(0x222024),
-    emberGlow: new T.MeshBasicMaterial({ color: 0xffb34d })
-  };
-
-  for (const m of [C.steel, C.darksteel, C.rust, C.rustEdge, C.edge, C.blade, C.brass, C.trim, C.rivet]) {
-    m.bumpMap = steelMap;
-    m.bumpScale = 0.014;
-    m.roughness = Math.max(0.26, m.roughness);
-  }
-  for (const m of [C.cloth, C.cape, C.redCloth]) {
-    m.map = woolMap;
-    m.bumpMap = woolMap;
-    m.bumpScale = 0.016;
-  }
-  C.leather.map = leatherMap;
-  C.leather.bumpMap = leatherMap;
-  C.leather.bumpScale = 0.017;
-  for (const m of [C.fur, C.furLight, C.furDark]) {
-    m.map = furMap;
-    m.bumpMap = furMap;
-    m.bumpScale = 0.032;
-  }
-
-  // Procedural studio reflection map for metallic armor & blades
-  try {
-    const envScene = new T.Scene();
-    envScene.background = new T.Color(0x505a65);
-    const lightGeo = new T.PlaneGeometry(15, 12);
-    for (const [x, y, z, col, power] of [
-      [-8, 8, 6, 0xe4f1ff, 3.2],
-      [8, 4, -7, 0xe0be90, 2.3],
-      [0, 12, 0, 0xc3d1e0, 2.6]
-    ]) {
-      const p = new T.Mesh(
-        lightGeo,
-        new T.MeshBasicMaterial({ color: new T.Color(col).multiplyScalar(power), side: T.DoubleSide })
-      );
-      p.position.set(x, y, z);
-      p.lookAt(0, 0, 0);
-      envScene.add(p);
-    }
-    const pm = new T.PMREMGenerator(renderer);
-    const env = pm.fromScene(envScene, 0.07, 0.1, 60);
-    for (const m of [C.steel, C.darksteel, C.rust, C.rustEdge, C.edge, C.blade, C.brass, C.trim, C.rivet]) {
-      m.envMap = env.texture;
-      m.envMapIntensity = 0.65;
-    }
-    pm.dispose();
-    envScene.traverse(o => { if (o.material) o.material.dispose(); });
-    lightGeo.dispose();
-  } catch (e) {
-    console.warn('Character reflections unavailable', e);
-  }
-
-  return { C, maxAniso, mat };
-}
-
-// Shared primitive geometries for all articulated rigs (reused across enemies)
-const charGeo = {
-  sphere: new T.SphereGeometry(1, 16, 12),
-  box: new T.BoxGeometry(1, 1, 1),
-  cyl: new T.CylinderGeometry(1, 1, 1, 12),
-  cone: new T.ConeGeometry(1, 1, 10),
-  furCone: new T.ConeGeometry(1, 1, 5),
-  ring: new T.TorusGeometry(1, 0.13, 6, 20),
-  unitRod: new T.CylinderGeometry(1, 1, 1, 8)
-};
-const furInstMat = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96 });
-const upVec = new T.Vector3(0, 1, 0);
-const tmpDummy = new T.Object3D();
-
-function part(parent, g, m, x, y, z, sx, sy, sz, rx = 0, ry = 0, rz = 0, cast = true) {
-  const o = new T.Mesh(g, m);
-  o.position.set(x, y, z);
-  o.scale.set(sx, sy, sz);
-  o.rotation.set(rx, ry, rz);
-  o.castShadow = cast;
-  o.receiveShadow = true;
-  parent.add(o);
-  return o;
-}
-const ell = (p, m, x, y, z, a, b, c, rx = 0, ry = 0, rz = 0) => part(p, charGeo.sphere, m, x, y, z, a, b, c, rx, ry, rz);
-const block = (p, m, x, y, z, a, b, c, rx = 0, ry = 0, rz = 0) => part(p, charGeo.box, m, x, y, z, a, b, c, rx, ry, rz);
-
-function joint(p, x, y, z) {
-  const g = new T.Group();
-  g.position.set(x, y, z);
-  p.add(g);
+// Shared sculpted procedural environment geometries
+function makeFlagstoneGeo() {
+  const s = new T.Shape();
+  const pts = [
+    [-0.44, -0.24], [-0.22, -0.44], [0.26, -0.40], [0.46, -0.14],
+    [0.38, 0.28], [0.06, 0.44], [-0.36, 0.34], [-0.48, 0.06]
+  ];
+  pts.forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y)));
+  s.closePath();
+  const g = new T.ExtrudeGeometry(s, {
+    depth: 0.14,
+    bevelEnabled: true,
+    bevelThickness: 0.055,
+    bevelSize: 0.065,
+    bevelSegments: 2
+  });
+  g.rotateX(-Math.PI / 2);
+  g.computeVertexNormals();
   return g;
 }
 
-function rod(p, m, a, b, r1, r2 = r1, segments = 10) {
-  const A = new T.Vector3(...a);
-  const B = new T.Vector3(...b);
-  const d = B.clone().sub(A);
-  const g = r1 === r2 && segments <= 8 ? charGeo.unitRod : new T.CylinderGeometry(r2, r1, d.length(), segments);
-  const o = new T.Mesh(g, m);
-  o.position.copy(A.add(B).multiplyScalar(0.5));
-  o.quaternion.setFromUnitVectors(upVec, d.clone().normalize());
-  if (g === charGeo.unitRod) o.scale.set(r1, d.length(), r1);
-  o.castShadow = true;
-  p.add(o);
-  return o;
+function makePineWhorlGeo() {
+  // Organic 8-lobe drooping serrated spruce bough tier (replaces plain smooth cones!)
+  const lobes = 8;
+  const pos = [0, 0.96, 0]; // apex
+  const idx = [];
+  for (let i = 0; i < lobes * 2; i++) {
+    const a = (i / (lobes * 2)) * Math.PI * 2;
+    const isTip = i % 2 === 0;
+    const r = isTip ? 1.02 + Math.sin(i * 2.1) * 0.12 : 0.48 + Math.cos(i * 1.7) * 0.06;
+    const y = isTip ? -0.18 + Math.cos(i * 1.3) * 0.06 : 0.16;
+    pos.push(Math.cos(a) * r, y, Math.sin(a) * r);
+  }
+  const n = lobes * 2;
+  for (let i = 0; i < n; i++) {
+    const next = (i + 1) % n;
+    idx.push(0, 1 + next, 1 + i);
+  }
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
 }
 
-function plate(p, m, outline, depth = 0.04, x = 0, y = 0, z = 0) {
+function makeRockGeo() {
+  // Faceted angular mossy boulder (replaces bare Dodecahedron)
+  const g = new T.IcosahedronGeometry(1, 1);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const n = 0.80 + 0.24 * Math.sin(x * 3.7 + y * 2.3) * Math.cos(z * 4.1 - x * 1.9);
+    const flatTop = y > 0.35 ? 0.78 : 1.0;
+    const flatBot = y < -0.25 ? 0.55 : 1.0;
+    p.setXYZ(i, x * n, y * n * flatTop * flatBot, z * n);
+  }
+  p.needsUpdate = true;
+  g.computeVertexNormals();
+  return g;
+}
+
+function makeFernGeo() {
+  // 5 arched crossed fern fronds in one tiny mesh
+  const pos = [];
+  const idx = [];
+  const fronds = 5;
+  for (let f = 0; f < fronds; f++) {
+    const a = (f / fronds) * Math.PI * 2 + 0.3;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const px = -sa, pz = ca;
+    const base = pos.length / 3;
+    pos.push(
+      px * 0.06, 0, pz * 0.06,
+      -px * 0.06, 0, -pz * 0.06,
+      ca * 0.48 + px * 0.16, 0.34, sa * 0.48 + pz * 0.16,
+      ca * 0.48 - px * 0.16, 0.34, sa * 0.48 - pz * 0.16,
+      ca * 0.96, 0.10, sa * 0.96
+    );
+    idx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2, base + 2, base + 3, base + 4);
+  }
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+function makeFlameTeardropGeo() {
+  const pts = [
+    [0.01, 0.0], [0.16, 0.09], [0.22, 0.24], [0.17, 0.44], [0.09, 0.66], [0.005, 0.88]
+  ];
+  return new T.LatheGeometry(pts.map(([r, y]) => new T.Vector2(r, y)), 10);
+}
+
+function makeBarrelGeo() {
+  const pts = [
+    [0.19, 0.0], [0.22, 0.09], [0.25, 0.26], [0.25, 0.38], [0.22, 0.55], [0.19, 0.64], [0.01, 0.64]
+  ];
+  return new T.LatheGeometry(pts.map(([r, y]) => new T.Vector2(r, y)), 12);
+}
+
+function makeBrazierBowlGeo() {
+  const pts = [
+    [0.01, 0.0], [0.14, 0.02], [0.22, 0.09], [0.34, 0.22], [0.39, 0.30], [0.34, 0.31], [0.26, 0.18], [0.01, 0.14]
+  ];
+  return new T.LatheGeometry(pts.map(([r, y]) => new T.Vector2(r, y)), 12);
+}
+
+function makeFlutedColumnGeo(broken = false) {
+  const segs = 18;
+  const g = new T.CylinderGeometry(0.35, 0.39, 1.0, segs, 6);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const a = Math.atan2(z, x);
+    const r = Math.hypot(x, z);
+    if (r > 0.1 && y > -0.48 && y < 0.48) {
+      const flute = 1 - Math.abs(Math.sin(a * 6)) * 0.075;
+      p.setX(i, x * flute);
+      p.setZ(i, z * flute);
+    }
+    if (broken && y > 0.32) {
+      const chip = (Math.sin(a * 2.0 + 0.6) * 0.14 + Math.cos(a * 5.0) * 0.05) * ((y - 0.32) / 0.18);
+      p.setY(i, y + chip);
+    }
+  }
+  p.needsUpdate = true;
+  g.computeVertexNormals();
+  return g;
+}
+
+function makeBridgeArchGeo() {
+  // True arched masonry span extruded along Z (width 2.92); arch apex at y = +0.10 below deck y = 0.44
   const s = new T.Shape();
-  outline.forEach(([a, b], i) => (i ? s.lineTo(a, b) : s.moveTo(a, b)));
+  s.moveTo(-2.95, 0.38);
+  s.lineTo(-2.95, -0.58);
+  s.lineTo(-1.82, -0.58);
+  s.quadraticCurveTo(0, 0.78, 1.82, -0.58);
+  s.lineTo(2.95, -0.58);
+  s.lineTo(2.95, 0.38);
+  s.lineTo(2.45, 0.44);
+  s.lineTo(-2.45, 0.44);
   s.closePath();
   const g = new T.ExtrudeGeometry(s, {
-    depth,
+    depth: 2.92,
     bevelEnabled: true,
-    bevelThickness: 0.013,
-    bevelSize: 0.015,
-    bevelSegments: 2,
-    steps: 1
+    bevelThickness: 0.03,
+    bevelSize: 0.03,
+    bevelSegments: 2
   });
-  return part(p, g, m, x, y, z, 1, 1, 1);
+  g.translate(0, 0, -1.46);
+  g.computeVertexNormals();
+  return g;
 }
 
-function studs(p, m, pts, r = 0.02) {
-  for (const [x, y, z] of pts) ell(p, m, x, y, z, r, r, r);
-}
-
-function seam(parent, pts, m, r = 0.007) {
-  for (let j = 1; j < pts.length; j++) rod(parent, m, pts[j - 1], pts[j], r, r, 6);
-}
-
-function localBatch(parent, geo, material, items) {
-  if (!items.length) return null;
-  const b = new T.InstancedMesh(geo, material, items.length);
-  items.forEach((v, i) => {
-    tmpDummy.position.set(...v.p);
-    tmpDummy.scale.set(...v.s);
-    tmpDummy.rotation.set(0, 0, 0);
-    if (v.dir) tmpDummy.quaternion.setFromUnitVectors(upVec, new T.Vector3(...v.dir).normalize());
-    else if (v.rot) tmpDummy.rotation.set(...v.rot);
-    tmpDummy.updateMatrix();
-    b.setMatrixAt(i, tmpDummy.matrix);
-    if (v.c) b.setColorAt(i, new T.Color(v.c));
+function makeGothicArchGeo() {
+  const s = new T.Shape();
+  s.moveTo(-1.35, 0);
+  s.lineTo(-1.35, 1.75);
+  s.quadraticCurveTo(-1.35, 2.75, 0, 3.35);
+  s.quadraticCurveTo(1.35, 2.75, 1.35, 1.75);
+  s.lineTo(1.35, 0);
+  s.lineTo(0.82, 0);
+  s.lineTo(0.82, 1.65);
+  s.quadraticCurveTo(0.82, 2.35, 0, 2.82);
+  s.quadraticCurveTo(-0.82, 2.35, -0.82, 1.65);
+  s.lineTo(-0.82, 0);
+  s.closePath();
+  const g = new T.ExtrudeGeometry(s, {
+    depth: 0.48,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.04,
+    bevelSegments: 2
   });
-  b.instanceMatrix.needsUpdate = true;
-  if (b.instanceColor) b.instanceColor.needsUpdate = true;
-  b.castShadow = false;
-  b.receiveShadow = true;
-  parent.add(b);
-  return b;
+  g.translate(0, 0, -0.24);
+  g.computeVertexNormals();
+  return g;
 }
 
-function makeCape(parent, material, widthTop = 0.57, widthBot = 1.05, length = 1.17) {
-  const cols = 10;
-  const rows = 12;
-  const pos = [];
-  const uv = [];
-  const idx = [];
+function makeBannerGeo() {
+  const cols = 4, rows = 8;
+  const pos = [], idx = [];
   for (let j = 0; j <= rows; j++) {
     const v = j / rows;
     for (let i = 0; i <= cols; i++) {
       const u = i / cols;
-      pos.push(
-        (u - 0.5) * (widthTop + v * (widthBot - widthTop)),
-        1.61 - v * length,
-        -0.19 - v * 0.12 + Math.cos(u * 6 * Math.PI) * 0.024
-      );
-      uv.push(u, 1 - v);
+      const w = 0.56 * (1 - v * 0.14);
+      const swallow = v > 0.72 ? (1 - Math.abs(u - 0.5) * 2) * 0.36 * ((v - 0.72) / 0.28) : 0;
+      pos.push((u - 0.5) * w, -v * 1.45 + swallow, 0);
       if (j < rows && i < cols) {
         const a = j * (cols + 1) + i;
         idx.push(a, a + cols + 1, a + 1, a + 1, a + cols + 1, a + cols + 2);
       }
     }
   }
-  const geo = new T.BufferGeometry();
-  geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  const mesh = part(parent, geo, material, 0, 0, 0, 1, 1, 1);
-  return { mesh, base: pos, cols, rows };
-}
-
-function mail(parent, mat, x, y, z, w, height) {
-  const a = [];
-  for (let j = 0; j < Math.ceil(height / 0.042); j++) {
-    for (let i = 0; i < Math.ceil(w / 0.048); i++) {
-      const px = x - w / 2 + i * 0.048 + (j % 2) * 0.024;
-      if (px > x + w / 2) continue;
-      a.push({ p: [px, y - j * 0.042, z - Math.abs(px - x) * 0.13], s: [0.022, 0.022, 0.01], rot: [0, 0, j % 2 ? 0.45 : -0.45] });
-    }
-  }
-  localBatch(parent, charGeo.ring, mat, a);
-}
-
-export function buildHero(root, C) {
-  const body = joint(root, 0, 0, 0);
-  const pelvis = joint(body, 0, 0.88, 0);
-  ell(pelvis, C.leather, 0, 0.01, 0, 0.26, 0.18, 0.17);
-
-  const torso = joint(body, 0, 0.98, 0);
-  ell(torso, C.cloth, 0, 0.27, 0, 0.32, 0.35, 0.2);
-  ell(torso, C.darksteel, 0, 0.31, -0.065, 0.3, 0.31, 0.13);
-  plate(torso, C.steel, [[-0.29, 0.49], [-0.19, 0.61], [0.19, 0.61], [0.29, 0.49], [0.23, 0.21], [0, 0.12], [-0.23, 0.21]], 0.07, 0, 0, 0.14);
-  plate(torso, C.darksteel, [[-0.13, 0.49], [0, 0.56], [0.13, 0.49], [0.09, 0.25], [0, 0.20], [-0.09, 0.25]], 0.025, 0, 0, 0.22);
-  rod(torso, C.edge, [-0.27, 0.47, 0.225], [0, 0.24, 0.25], 0.012);
-  rod(torso, C.edge, [0.27, 0.47, 0.225], [0, 0.24, 0.25], 0.012);
-  for (let j = 0; j < 4; j++) {
-    ell(torso, j % 2 ? C.steel : C.darksteel, 0, 0.09 + j * 0.047, 0.12, 0.235 - j * 0.006, 0.045, 0.09);
-  }
-  plate(torso, C.brass, [[-0.035, 0.45], [0, 0.50], [0.035, 0.45], [0, 0.39]], 0.017, 0, 0, 0.257);
-
-  block(pelvis, C.leather, 0, 0.035, 0.008, 0.51, 0.105, 0.36);
-  block(pelvis, C.brass, 0, 0.035, 0.205, 0.115, 0.085, 0.028);
-  block(pelvis, C.darksteel, 0, 0.035, 0.225, 0.052, 0.041, 0.019);
-  for (const s of [-1, 1]) {
-    plate(pelvis, C.darksteel, [[-0.105, 0.025], [0.105, 0.025], [0.12, -0.18], [0, -0.235], [-0.12, -0.18]], 0.055, s * 0.19, -0.035, 0.11);
-    studs(pelvis, C.brass, [[s * 0.16, 0.05, 0.19], [s * 0.25, 0.05, 0.19]]);
-  }
-
-  const head = joint(body, 0, 1.73, 0);
-  ell(head, C.black, 0, -0.09, 0, 0.105, 0.13, 0.102);
-  ell(head, C.skin, 0, 0.065, 0.032, 0.118, 0.155, 0.115);
-  ell(head, C.skinshadow, 0, -0.002, 0.099, 0.082, 0.063, 0.056);
-  ell(head, C.skin, 0, 0.052, 0.151, 0.024, 0.045, 0.026);
-  ell(head, C.cloth, 0, 0.10, -0.052, 0.155, 0.20, 0.15);
-  ell(head, C.cloth, -0.117, 0.075, 0.023, 0.047, 0.145, 0.11, 0, 0, -0.10);
-  ell(head, C.cloth, 0.117, 0.075, 0.023, 0.047, 0.145, 0.11, 0, 0, 0.10);
-  plate(head, C.darksteel, [[-0.135, 0.14], [-0.10, 0.235], [0, 0.275], [0.10, 0.235], [0.135, 0.14], [0.055, 0.12], [0, 0.15], [-0.055, 0.12]], 0.034, 0, 0, 0.106);
-  plate(head, C.darksteel, [[-0.11, 0.14], [-0.07, 0.20], [0, 0.23], [0.07, 0.20], [0.11, 0.14], [0.08, 0.13], [0, 0.155], [-0.08, 0.13]], 0.022, 0, 0, 0.145);
-  rod(head, C.trim, [0, 0.26, 0.115], [0, 0.18, 0.171], 0.008);
-  rod(head, C.brass, [-0.10, 0.154, 0.15], [0, 0.19, 0.158], 0.009);
-  rod(head, C.brass, [0, 0.19, 0.158], [0.10, 0.154, 0.15], 0.009);
-
-  const arms = [];
-  const legs = [];
-  for (const s of [-1, 1]) {
-    ell(head, C.skinshadow, s * 0.048, 0.083, 0.133, 0.041, 0.018, 0.021);
-    ell(head, C.eyeDark, s * 0.046, 0.083, 0.151, 0.024, 0.008, 0.007);
-    rod(head, C.darksteel, [s * 0.116, 0.14, 0.12], [s * 0.11, -0.025, 0.105], 0.018);
-
-    const shoulder = joint(torso, s * 0.33, 0.47, 0);
-    ell(shoulder, C.darksteel, 0, -0.065, 0, 0.16, 0.15, 0.19);
-    ell(shoulder, C.steel, s * 0.018, -0.015, 0.015, 0.185, 0.13, 0.205, 0, 0, s * 0.12);
-    ell(shoulder, C.edge, s * 0.055, -0.04, 0.012, 0.145, 0.055, 0.195, 0, 0, s * 0.14);
-    studs(shoulder, C.brass, [[s * 0.085, 0.015, 0.166], [s * 0.13, -0.05, 0.13]]);
-    for (let j = 0; j < 2; j++) {
-      ell(shoulder, j === 1 ? C.edge : C.darksteel, s * (0.048 + j * 0.04), -0.066 - j * 0.045, 0.02, 0.15 - j * 0.025, 0.055, 0.175 - j * 0.014, 0, 0, s * 0.24);
-    }
-    rod(shoulder, C.cloth, [0, -0.06, 0], [s * 0.025, -0.30, 0], 0.089, 0.075);
-    ell(shoulder, C.steel, s * 0.012, -0.17, 0.018, 0.09, 0.13, 0.105);
-
-    const elbow = joint(shoulder, s * 0.025, -0.29, 0);
-    ell(elbow, C.darksteel, 0, 0, 0, 0.093, 0.088, 0.095);
-    rod(elbow, C.leather, [0, 0, 0], [0, -0.26, 0.013], 0.08, 0.061);
-    ell(elbow, C.steel, 0, -0.12, 0.02, 0.087, 0.13, 0.092);
-    ell(elbow, C.edge, 0, -0.21, 0.013, 0.078, 0.038, 0.084);
-    seam(elbow, [[0, -0.025, 0.105], [0, -0.22, 0.108]], C.trim, 0.008);
-
-    const hand = joint(elbow, 0, -0.27, 0.013);
-    ell(hand, C.leather, 0, -0.025, 0, 0.064, 0.082, 0.055);
-    ell(hand, C.steel, 0, -0.018, 0.035, 0.056, 0.05, 0.028);
-    arms.push({ shoulder, elbow, hand, s });
-
-    const hip = joint(pelvis, s * 0.14, -0.06, 0);
-    rod(hip, C.cloth, [0, 0, 0], [0, -0.36, 0], 0.113, 0.093);
-    ell(hip, C.darksteel, 0, -0.155, 0.035, 0.12, 0.21, 0.116);
-    plate(hip, C.steel, [[-0.082, 0.04], [0.082, 0.04], [0.1, -0.19], [0, -0.27], [-0.1, -0.19]], 0.025, 0, 0, 0.125);
-
-    const knee = joint(hip, 0, -0.355, 0);
-    ell(knee, C.steel, 0, 0, 0.058, 0.114, 0.102, 0.105);
-    rod(knee, C.leather, [0, -0.04, 0], [0, -0.35, 0], 0.091, 0.067);
-    ell(knee, C.darksteel, 0, -0.18, 0.033, 0.088, 0.19, 0.09);
-    plate(knee, C.steel, [[-0.072, 0.02], [0.072, 0.02], [0.067, -0.26], [0, -0.31], [-0.067, -0.26]], 0.025, 0, -0.055, 0.104);
-    seam(knee, [[0, -0.075, 0.16], [0, -0.24, 0.158]], C.edge, 0.008);
-
-    const foot = joint(knee, 0, -0.36, 0);
-    ell(foot, C.leather, 0, -0.015, 0.067, 0.105, 0.078, 0.171);
-    ell(foot, C.steel, 0, -0.005, 0.145, 0.101, 0.065, 0.09);
-    legs.push({ hip, knee, foot, s });
-
-    // Trim, clasps, chainmail, pouches
-    seam(torso, [[s * 0.285, 0.48, 0.225], [s * 0.19, 0.60, 0.225], [s * 0.075, 0.60, 0.225]], C.trim, 0.011);
-    seam(torso, [[s * 0.025, 0.43, 0.263], [s * 0.076, 0.385, 0.263], [s * 0.10, 0.33, 0.255]], C.trim, 0.006);
-    mail(torso, C.darksteel, s * 0.255, 0.48, 0.11, 0.11, 0.28);
-    ell(torso, C.trim, s * 0.24, 0.53, 0.225, 0.055, 0.055, 0.025);
-    rod(torso, C.leather, [s * 0.235, 0.52, -0.18], [-s * 0.17, 0.08, -0.205], 0.026, 0.022);
-    ell(pelvis, C.leather, s * 0.235, -0.055, -0.03, 0.092, 0.115, 0.072);
-  }
-
-  // Front crimson tabard with brass border
-  plate(pelvis, C.redCloth, [[-0.075, 0.01], [0.075, 0.01], [0.09, -0.28], [0, -0.35], [-0.09, -0.28]], 0.016, 0, -0.036, 0.205);
-  seam(pelvis, [[-0.064, -0.06, 0.232], [-0.071, -0.28, 0.232], [0, -0.33, 0.232], [0.071, -0.28, 0.232], [0.064, -0.06, 0.232]], C.trim, 0.006);
-
-  // Broadsword (right hand, s = -1 in +Z forward)
-  const sword = joint(arms[0].hand, 0, -0.015, 0.02);
-  sword.rotation.x = Math.PI / 2;
-  rod(sword, C.leather, [0, -0.11, 0], [0, 0.15, 0], 0.027);
-  ell(sword, C.brass, 0, -0.13, 0, 0.044, 0.044, 0.038);
-  block(sword, C.brass, 0, 0.15, 0, 0.30, 0.045, 0.052);
-  for (const s of [-1, 1]) ell(sword, C.rivet, s * 0.15, 0.15, 0, 0.025, 0.025, 0.027);
-  const bladeShape = [[-0.05, 0], [0.05, 0], [0.046, 0.72], [0, 0.94], [-0.046, 0.72]];
-  plate(sword, C.blade, bladeShape, 0.019, 0, 0.17, -0.009);
-  rod(sword, C.edge, [0, 0.19, 0.014], [0, 0.92, 0.014], 0.006);
-
-  // Heater shield (left hand)
-  const shield = joint(arms[1].hand, 0.03, 0, 0);
-  shield.rotation.x = -0.25;
-  shield.rotation.y = 0.2;
-  const outline = [[-0.22, 0.26], [0, 0.34], [0.22, 0.26], [0.22, -0.08], [0, -0.34], [-0.22, -0.08]];
-  plate(shield, C.brass, outline, 0.044, 0, 0.05, 0.08);
-  plate(shield, C.darksteel, outline.map(([x, y]) => [x * 0.86, y * 0.86]), 0.036, 0, 0.05, 0.13);
-  ell(shield, C.steel, 0, 0.04, 0.185, 0.075, 0.077, 0.045);
-  plate(shield, C.brass, [[-0.018, 0.13], [0.018, 0.13], [0.018, 0.015], [0.10, 0.015], [0.10, -0.015], [0.018, -0.015], [0.018, -0.14], [-0.018, -0.14], [-0.018, -0.015], [-0.10, -0.015], [-0.10, 0.015], [-0.018, 0.015]], 0.012, 0, 0.04, 0.196);
-
-  const cape = makeCape(body, C.cape);
-  return { body, pelvis, torso, head, arms, legs, sword, shield, cape };
-}
-
-export function buildSentinel(root, C) {
-  // Hollow Sentinel: taller, weathered rusted-iron knight with crimson visor eyes & greatsword
-  const body = joint(root, 0, 0, 0);
-  const pelvis = joint(body, 0, 0.92, 0);
-  ell(pelvis, C.black, 0, 0.01, 0, 0.27, 0.18, 0.17);
-
-  const torso = joint(body, 0, 1.02, 0);
-  ell(torso, C.black, 0, 0.29, 0, 0.33, 0.36, 0.21);
-  plate(torso, C.rust, [[-0.31, 0.52], [-0.20, 0.64], [0.20, 0.64], [0.31, 0.52], [0.24, 0.20], [0, 0.11], [-0.24, 0.20]], 0.075, 0, 0, 0.14);
-  plate(torso, C.darksteel, [[-0.14, 0.50], [0, 0.57], [0.14, 0.50], [0.09, 0.23], [0, 0.18], [-0.09, 0.23]], 0.028, 0, 0, 0.22);
-  block(pelvis, C.leather, 0, 0.04, 0, 0.54, 0.11, 0.38);
-  plate(pelvis, C.redCloth, [[-0.08, 0.01], [0.08, 0.01], [0.11, -0.34], [0.03, -0.28], [-0.02, -0.40], [-0.10, -0.30]], 0.015, 0, -0.04, 0.21);
-
-  // Greathelm with curved rusted horns & glowing crimson visor slits
-  const head = joint(body, 0, 1.80, 0);
-  part(head, charGeo.cyl, C.rust, 0, 0.10, 0, 0.145, 0.30, 0.155);
-  ell(head, C.darksteel, 0, 0.23, 0, 0.148, 0.09, 0.158);
-  block(head, C.black, 0, 0.10, 0.135, 0.19, 0.042, 0.045);
-  for (const s of [-1, 1]) {
-    block(head, C.eyeCrimson, s * 0.052, 0.10, 0.16, 0.048, 0.018, 0.014);
-    part(head, charGeo.cone, C.rustEdge, s * 0.19, 0.26, 0.01, 0.042, 0.28, 0.042, 0.15, 0, -s * 0.68);
-  }
-
-  const arms = [];
-  const legs = [];
-  for (const s of [-1, 1]) {
-    const shoulder = joint(torso, s * 0.36, 0.50, 0);
-    ell(shoulder, C.rust, s * 0.02, -0.02, 0, 0.20, 0.15, 0.22, 0, 0, s * 0.18);
-    part(shoulder, charGeo.cone, C.rustEdge, s * 0.15, 0.08, 0, 0.03, 0.16, 0.03, 0, 0, -s * 0.72);
-    rod(shoulder, C.black, [0, -0.06, 0], [s * 0.02, -0.32, 0], 0.09, 0.075);
-    const elbow = joint(shoulder, s * 0.02, -0.31, 0);
-    ell(elbow, C.darksteel, 0, 0, 0, 0.095, 0.09, 0.095);
-    rod(elbow, C.rust, [0, 0, 0], [0, -0.29, 0.01], 0.082, 0.062);
-    const hand = joint(elbow, 0, -0.30, 0.01);
-    ell(hand, C.darksteel, 0, -0.02, 0, 0.068, 0.082, 0.058);
-    arms.push({ shoulder, elbow, hand, s });
-
-    const hip = joint(pelvis, s * 0.15, -0.06, 0);
-    rod(hip, C.black, [0, 0, 0], [0, -0.38, 0], 0.11, 0.09);
-    ell(hip, C.rust, 0, -0.16, 0.03, 0.115, 0.21, 0.11);
-    const knee = joint(hip, 0, -0.37, 0);
-    ell(knee, C.rustEdge, 0, 0, 0.055, 0.11, 0.10, 0.10);
-    rod(knee, C.rust, [0, -0.04, 0], [0, -0.37, 0], 0.09, 0.068);
-    const foot = joint(knee, 0, -0.38, 0);
-    ell(foot, C.darksteel, 0, -0.01, 0.07, 0.11, 0.08, 0.18);
-    legs.push({ hip, knee, foot, s });
-  }
-
-  // Heavy greatsword
-  const sword = joint(arms[0].hand, 0, -0.02, 0.02);
-  sword.rotation.x = Math.PI / 2;
-  rod(sword, C.leather, [0, -0.18, 0], [0, 0.18, 0], 0.032);
-  block(sword, C.rustEdge, 0, 0.18, 0, 0.38, 0.055, 0.06);
-  plate(sword, C.rustEdge, [[-0.068, 0], [0.068, 0], [0.058, 0.96], [0, 1.24], [-0.058, 0.96]], 0.022, 0, 0.20, -0.011);
-
-  const cape = makeCape(body, C.redCloth, 0.56, 0.96, 1.28);
-  root.scale.setScalar(1.06);
-  return { body, pelvis, torso, head, arms, legs, sword, cape, isSentinel: true };
-}
-
-function furField(parent, center, axes, num, len, colors, region) {
-  const a = [];
-  for (let i = 0; i < num; i++) {
-    const u = (i + 0.5) / num;
-    const yy = 1 - 2 * u;
-    const rad = Math.sqrt(1 - yy * yy);
-    const ang = i * 2.399963;
-    const normal = [Math.cos(ang) * rad, yy, Math.sin(ang) * rad];
-    if (region && !region(normal)) continue;
-    const p = center.map((v, j) => v + axes[j] * normal[j]);
-    const l = len * (0.65 + 0.55 * Math.sin(i * 17.8) ** 2);
-    const dir = [normal[0] * 0.54, normal[1] * 0.54 - 0.64, normal[2] * 0.68];
-    a.push({ p, s: [l * 0.24, l, l * 0.32], dir, c: colors[i % colors.length] });
-  }
-  localBatch(parent, charGeo.furCone, furInstMat, a);
-}
-
-export function buildWolf(root, C, isBoss = true) {
-  const furColors = isBoss
-    ? ['#9b8774', '#695c52', '#4c433c', '#3c3633', '#b8a996']
-    : ['#4d4a4c', '#363438', '#2a292d', '#5c5550'];
-  const eyeMat = isBoss ? C.eyeAmber : C.eyePale;
-  const density = isBoss ? 1 : 0.42;
-
-  const body = joint(root, 0, 0, 0);
-  const pelvis = joint(body, 0, 1.03, 0);
-  const torso = joint(body, 0, 1.05, 0);
-  ell(pelvis, C.furDark, 0, 0, 0, 0.33, 0.24, 0.22);
-  ell(torso, isBoss ? C.fur : C.furDark, 0, 0.34, 0, 0.45, 0.48, 0.27, 0.19);
-  ell(torso, isBoss ? C.furLight : C.fur, 0, 0.30, 0.14, 0.30, 0.34, 0.19);
-  ell(torso, C.furDark, 0, 0.51, -0.12, 0.37, 0.31, 0.22);
-
-  // Silver dorsal ridge spikes for the Boss ("Greyridge")
-  if (isBoss) {
-    for (let i = 0; i < 4; i++) {
-      part(torso, charGeo.cone, C.fang, 0, 0.62 - i * 0.11, -0.26 - i * 0.04, 0.048, 0.22 - i * 0.02, 0.048, -0.95);
-    }
-  }
-
-  const head = joint(torso, 0, 0.75, 0.09);
-  ell(head, isBoss ? C.fur : C.furDark, 0, 0.075, 0, 0.235, 0.245, 0.21);
-  ell(head, C.furDark, 0, 0.07, 0.13, 0.18, 0.145, 0.17);
-  ell(head, isBoss ? C.furLight : C.fur, 0, -0.015, 0.22, 0.15, 0.09, 0.19);
-  ell(head, C.black, 0, 0.015, 0.373, 0.08, 0.055, 0.055);
-  ell(head, C.furDark, 0, -0.079, 0.208, 0.133, 0.045, 0.15);
-
-  const eyes = [];
-  for (const s of [-1, 1]) {
-    part(head, charGeo.cone, isBoss ? C.fur : C.furDark, s * 0.16, 0.28, -0.02, 0.10, 0.29, 0.10, 0, 0, -s * 0.23);
-    part(head, charGeo.cone, C.skinshadow, s * 0.162, 0.26, 0.037, 0.056, 0.18, 0.045, 0, 0, -s * 0.23);
-    ell(head, C.furDark, s * 0.103, 0.085, 0.172, 0.071, 0.051, 0.04);
-    eyes.push(ell(head, eyeMat, s * 0.106, 0.088, 0.205, 0.04, 0.02, 0.015));
-    ell(head, C.eyeDark, s * 0.106, 0.088, 0.216, 0.008, 0.016, 0.006);
-    part(head, charGeo.cone, C.fang, s * 0.073, -0.068, 0.29, 0.022, 0.115, 0.023, Math.PI);
-    for (let j = 0; j < 3; j++) {
-      part(head, charGeo.cone, isBoss ? C.fur : C.furDark, s * (0.18 + j * 0.015), -0.05 + j * 0.06, 0.02, 0.068, 0.18, 0.06, 0, 0, -s * 0.85);
-    }
-    ell(head, C.furDark, s * 0.113, 0.125, 0.181, 0.085, 0.035, 0.039, 0, 0, s * 0.20);
-  }
-
-  const jaw = joint(head, 0, -0.06, 0.11);
-  ell(jaw, C.furDark, 0, -0.025, 0.10, 0.119, 0.038, 0.14);
-  ell(jaw, C.skinshadow, 0, -0.004, 0.125, 0.073, 0.013, 0.09);
-
-  const arms = [];
-  const legs = [];
-  for (const s of [-1, 1]) {
-    const shoulder = joint(torso, s * 0.43, 0.51, 0);
-    ell(shoulder, C.furDark, 0, -0.07, 0, 0.23, 0.23, 0.23);
-    ell(shoulder, isBoss ? C.fur : C.furDark, s * 0.02, -0.22, 0.015, 0.15, 0.27, 0.15);
-    const elbow = joint(shoulder, s * 0.03, -0.40, 0);
-    ell(elbow, isBoss ? C.fur : C.furDark, 0, -0.18, 0.015, 0.14, 0.25, 0.135);
-    const hand = joint(elbow, 0, -0.39, 0.025);
-    ell(hand, C.furDark, 0, -0.04, 0.025, 0.13, 0.13, 0.11);
-    for (let j = 0; j < 4; j++) {
-      const x = (j - 1.5) * 0.06;
-      ell(hand, isBoss ? C.fur : C.furDark, x, -0.13, 0.045, 0.035, 0.085, 0.039);
-      part(hand, charGeo.cone, C.fang, x, -0.208, 0.072, 0.024, 0.115, 0.024, Math.PI - 0.22);
-    }
-    arms.push({ shoulder, elbow, hand, s });
-
-    const hip = joint(pelvis, s * 0.21, -0.07, 0);
-    ell(hip, isBoss ? C.fur : C.furDark, 0, -0.20, 0.025, 0.18, 0.30, 0.17);
-    const knee = joint(hip, 0, -0.40, 0.05);
-    rod(knee, C.furDark, [0, 0, 0], [0, -0.27, -0.11], 0.115, 0.072);
-    ell(knee, isBoss ? C.fur : C.furDark, 0, -0.08, 0, 0.12, 0.16, 0.12);
-    const foot = joint(knee, 0, -0.29, -0.11);
-    ell(foot, C.furDark, 0, -0.04, 0.10, 0.145, 0.1, 0.21);
-    for (let j = 0; j < 3; j++) {
-      part(foot, charGeo.cone, C.fang, (j - 1) * 0.071, -0.06, 0.27, 0.018, 0.075, 0.018, Math.PI / 2);
-    }
-    legs.push({ hip, knee, foot, s });
-
-    if (isBoss) {
-      furField(shoulder, [0, -0.11, 0], [0.21, 0.23, 0.22], 65, 0.095, furColors);
-      furField(elbow, [0, -0.18, 0.01], [0.135, 0.24, 0.125], 55, 0.075, furColors);
-    }
-  }
-
-  const tail = joint(pelvis, 0, 0, -0.22);
-  rod(tail, isBoss ? C.fur : C.furDark, [0, 0, 0], [0, -0.12, -0.37], 0.105, 0.065);
-  rod(tail, C.furDark, [0, -0.12, -0.37], [0, 0.03, -0.62], 0.067, 0.018);
-
-  furField(torso, [0, 0.37, 0], [0.44, 0.45, 0.27], Math.round(220 * density), 0.105, furColors, n => n[2] < 0.58 || n[1] > 0.05);
-  furField(torso, [0, 0.49, -0.13], [0.37, 0.30, 0.22], Math.round(130 * density), 0.15, furColors, n => n[2] < 0.4);
-  furField(head, [0, 0.075, 0], [0.23, 0.23, 0.20], Math.round(110 * density), 0.075, furColors, n => n[2] < 0.58 || Math.abs(n[0]) > 0.72);
-  furField(tail, [0, -0.08, -0.25], [0.075, 0.075, 0.20], Math.round(45 * density), 0.07, furColors);
-
-  root.scale.setScalar(isBoss ? 1.24 : 0.80);
-  return { body, pelvis, torso, head, arms, legs, tail, jaw, eyes };
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return { geo: g, base: pos, cols, rows };
 }
 
 export function buildWorld(scene, palette, softTex) {
@@ -708,32 +235,53 @@ export function buildWorld(scene, palette, softTex) {
   const rnd = makeRand(821);
   const dr = makeRand(91283);
 
-  // Each procedural texture generated ONCE and shared/reused
-  const earthTex = makeSurfaceTexture('earth', maxAniso);
-  earthTex.repeat.set(16, 18);
-  const stoneTex = makeSurfaceTexture('stone', maxAniso);
-  const timberTex = makeSurfaceTexture('timber', maxAniso);
-  const slateTex = makeSurfaceTexture('slate', maxAniso);
-  const dirtTex = earthTex.clone();
-  dirtTex.needsUpdate = true;
-  dirtTex.repeat.set(2, 2);
+  // Shared high-detail procedural textures (generated once each)
+  const earthTex = createSurfaceTexture('earth', maxAniso);
+  earthTex.repeat.set(15, 18);
+  const stoneTex = createSurfaceTexture('stone', maxAniso);
+  const timberTex = createSurfaceTexture('timber', maxAniso);
+  const slateTex = createSurfaceTexture('slate', maxAniso);
+  const plasterTex = createSurfaceTexture('plaster', maxAniso);
+  const plazaTex = createPlazaTexture(maxAniso);
+  const windowTex = createWindowTexture();
+  const emberBedTex = createEmberBedTexture();
+  const flameTex = createFlameTexture();
 
-  const grass = mat(0xc2bda6, { map: earthTex, bumpMap: earthTex, bumpScale: 0.16 });
-  const stone = mat(0xb6b4aa, { map: stoneTex, bumpMap: stoneTex, bumpScale: 0.14 });
-  const stoneDark = mat(0x7c7d78, { map: stoneTex, bumpMap: stoneTex, bumpScale: 0.16 });
-  const wood = mat(0xb6a184, { map: timberTex, bumpMap: timberTex, bumpScale: 0.10 });
-  const roof = mat(0xa8aeb2, { map: slateTex, bumpMap: slateTex, bumpScale: 0.12 });
-  const pathmat = mat(0xaaa08d, { map: dirtTex, bumpMap: dirtTex, bumpScale: 0.09 });
-  const bark = mat(0x554536, { map: timberTex, bumpMap: timberTex, bumpScale: 0.18 });
-  const rockm = mat(0x83877b);
-  const dark = mat(0x1b2022);
-  const goldWin = new T.MeshBasicMaterial({ color: 0xffc670 });
+  const grass = mat(0xc4bfa8, { map: earthTex, bumpMap: earthTex, bumpScale: 0.18 });
+  const dirtBed = mat(0x9e957d, { map: earthTex, bumpMap: earthTex, bumpScale: 0.12 });
+  const bankMat = mat(0x928a74, { map: earthTex, bumpMap: earthTex, bumpScale: 0.16 });
+  const stone = mat(0xbcb9ae, { map: stoneTex, bumpMap: stoneTex, bumpScale: 0.16, roughness: 0.86 });
+  const stoneLight = mat(0xd2cfc2, { map: stoneTex, bumpMap: stoneTex, bumpScale: 0.14, roughness: 0.84 });
+  const stoneDark = mat(0x7c7d76, { map: stoneTex, bumpMap: stoneTex, bumpScale: 0.18, roughness: 0.90 });
+  const plaster = mat(0xe2d8c3, { map: plasterTex, bumpMap: plasterTex, bumpScale: 0.10, roughness: 0.92 });
+  const timber = mat(0xb59570, { map: timberTex, bumpMap: timberTex, bumpScale: 0.14 });
+  const timberDark = mat(0x7c6045, { map: timberTex, bumpMap: timberTex, bumpScale: 0.16 });
+  const roofMat = mat(0x9ea6ac, { map: slateTex, bumpMap: slateTex, bumpScale: 0.14, roughness: 0.84 });
+  const barkMat = mat(0xffffff, { map: timberTex, bumpMap: timberTex, bumpScale: 0.20 });
+  const deadBarkMat = mat(0x595249, { map: timberTex, bumpMap: timberTex, bumpScale: 0.22 });
+  const darkRecess = mat(0x161a1e, { roughness: 1 });
+  const winGlowMat = new T.MeshBasicMaterial({ map: windowTex });
+  const emberBedMat = new T.MeshBasicMaterial({ map: emberBedTex });
+  const clayMat = mat(0x7c4a38, { roughness: 0.88 });
+  const rockInstMat = mat(0xffffff, { flatShading: true, roughness: 0.90 });
 
+  // Shared geometries
   const cube = new T.BoxGeometry(1, 1, 1);
-  const rockgeo = new T.DodecahedronGeometry(1, 0);
-  const cone = new T.ConeGeometry(1, 1, 7);
-  const cyl = new T.CylinderGeometry(1, 1, 1, 8);
+  const cyl = new T.CylinderGeometry(1, 1, 1, 10);
   const cyl12 = new T.CylinderGeometry(1, 1, 1, 12);
+  const cyl16 = new T.CylinderGeometry(1, 1, 1, 16);
+  const flagGeo = makeFlagstoneGeo();
+  const pineWhorlGeo = makePineWhorlGeo();
+  const rockGeo = makeRockGeo();
+  const fernGeo = makeFernGeo();
+  const flameGeo = makeFlameTeardropGeo();
+  const barrelGeo = makeBarrelGeo();
+  const brazierBowlGeo = makeBrazierBowlGeo();
+  const colGeo = makeFlutedColumnGeo(false);
+  const colBrokenGeo = makeFlutedColumnGeo(true);
+  const bridgeArchGeo = makeBridgeArchGeo();
+  const gothicArchGeo = makeGothicArchGeo();
+  const trunkGeo = new T.CylinderGeometry(0.08, 0.24, 1.0, 9);
 
   const mesh = (g, m, x, y, z, sx = 1, sy = 1, sz = 1, shadow = true) => {
     const o = new T.Mesh(g, m);
@@ -766,20 +314,32 @@ export function buildWorld(scene, palette, softTex) {
     return m;
   };
 
-  // Terrain banks on either side of the river
-  box(grass, -17, -0.52, 0, 30, 1, 72, false);
-  box(grass, 17, -0.52, 0, 30, 1, 72, false);
-  // Riverbed
-  box(mat(0x1f2d30), 0, -0.62, 0, 5.2, 0.15, 72, false);
+  // Terrain banks + sloped muddy river embankments (no harsh 90-degree vertical drop!)
+  box(grass, -17.3, -0.52, 0, 29.6, 1, 72, false);
+  box(grass, 17.3, -0.52, 0, 29.6, 1, 72, false);
+  for (const side of [-1, 1]) {
+    const bank = box(bankMat, side * 2.28, -0.26, 0, 1.05, 0.52, 72, false);
+    bank.rotation.z = side * 0.42;
+  }
+  box(mat(0x1b282c), 0, -0.66, 0, 5.4, 0.14, 72, false);
 
-  // Animated shader river water
+  // Recessed warm packed-earth roadbeds (slightly narrower than flagstones so edges feel organic)
+  box(dirtBed, -9.8, 0.002, 0, 13.8, 0.012, 1.95, false);
+  box(dirtBed, 4.65, 0.002, 0, 3.4, 0.012, 1.95, false);
+  box(dirtBed, -12.0, 0.002, 4.7, 1.65, 0.012, 9.2, false);
+  box(dirtBed, 10.5, 0.002, 6.2, 1.75, 0.012, 3.4, false);
+  // Courtyard packed-earth clearing around bonfire & well
+  const yard = mesh(cyl16, dirtBed, -12.0, 0.003, 9.9, 3.35, 0.015, 3.9, false);
+  yard.rotation.y = 0.2;
+
+  // Upgraded animated Fresnel/caustic shader river water
   const waterClock = { value: 0 };
   const water = new T.MeshStandardMaterial({
-    color: 0x355c66,
-    metalness: 0.34,
-    roughness: 0.24,
+    color: 0x335d68,
+    metalness: 0.42,
+    roughness: 0.20,
     transparent: true,
-    opacity: 0.96
+    opacity: 0.94
   });
   water.onBeforeCompile = s => {
     s.uniforms.uTime = waterClock;
@@ -789,135 +349,283 @@ export function buildWorld(scene, palette, softTex) {
       s.fragmentShader.replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        float wave = sin(vWater.z * 8.5 + sin(vWater.x * 5.5 + uTime * 0.6) * 1.5 - uTime * 2.1);
-        float w2 = sin(vWater.x * 13.0 + vWater.z * 16.0 + uTime * 1.7);
-        float shine = pow(max(0.0, wave * w2), 7.0);
-        float edge = smoothstep(1.75, 2.35, abs(vWater.x));
-        diffuseColor.rgb *= 0.78 + 0.16 * wave + 0.12 * w2;
-        diffuseColor.rgb += vec3(0.32, 0.44, 0.46) * (shine * 0.42 + edge * 0.13);`
+        float w1 = sin(vWater.z * 7.5 + sin(vWater.x * 5.0 + uTime * 0.65) * 1.4 - uTime * 2.2);
+        float w2 = sin(vWater.x * 13.5 - vWater.z * 14.5 + uTime * 1.85);
+        float w3 = sin((vWater.x + vWater.z) * 21.0 - uTime * 2.9);
+        float caustic = pow(max(0.0, (w1 * 0.5 + 0.5) * (w2 * 0.5 + 0.5)), 3.2);
+        float sparkle = pow(max(0.0, w1 * w2 * w3), 5.0);
+        float shore = smoothstep(1.55, 2.22, abs(vWater.x));
+        float foam = shore * smoothstep(-0.15, 0.65, sin(vWater.z * 12.0 - uTime * 2.6 + abs(vWater.x) * 8.0));
+        float bridgeShade = 1.0 - 0.52 * smoothstep(2.0, 0.9, abs(vWater.z)) * smoothstep(2.4, 1.2, abs(vWater.x));
+        diffuseColor.rgb = mix(diffuseColor.rgb * 0.72, diffuseColor.rgb * 1.15, shore);
+        diffuseColor.rgb += vec3(0.24, 0.38, 0.42) * caustic * 0.38;
+        diffuseColor.rgb += vec3(0.75, 0.86, 0.88) * sparkle * 0.55;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72, 0.80, 0.79), foam * 0.48);
+        diffuseColor.rgb *= bridgeShade;`
       );
   };
-  box(water, 0, -0.32, 0, 4.8, 0.1, 72, false);
+  box(water, 0, -0.32, 0, 4.9, 0.1, 72, false);
 
   const ripples = [];
-  const rippleMat = new T.MeshBasicMaterial({ color: 0xa4c9cc, transparent: true, opacity: 0.11, depthWrite: false });
-  for (let i = 0; i < 64; i++) {
-    ripples.push(mesh(cube, rippleMat, (rnd() - 0.5) * 4.0, -0.26, (rnd() - 0.5) * 68, 0.14 + rnd() * 0.72, 0.008, 0.03 + rnd() * 0.04, false));
+  const rippleMat = new T.MeshBasicMaterial({ color: 0xaad0d4, transparent: true, opacity: 0.11, depthWrite: false });
+  for (let i = 0; i < 48; i++) {
+    ripples.push(mesh(cube, rippleMat, (rnd() - 0.5) * 3.8, -0.26, (rnd() - 0.5) * 68, 0.12 + rnd() * 0.65, 0.008, 0.025 + rnd() * 0.04, false));
   }
 
   const obstacles = [];
-  const riverRocks = [];
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < 60; i++) {
-      const z = -33 + i * 1.12;
-      if (Math.abs(z) < 1.7) continue;
-      riverRocks.push({
-        x: side * (2.25 + rnd() * 0.65),
-        y: -0.05,
-        z,
-        sx: 0.22 + rnd() * 0.48,
-        sy: 0.16 + rnd() * 0.24,
-        sz: 0.28 + rnd() * 0.56,
-        ry: rnd() * 6.28,
-        col: rnd() < 0.5 ? '#7c8075' : '#656960'
-      });
-    }
-  }
-  instances(rockgeo, mat(0xffffff), riverRocks, true);
-
-  // Stone Bridge (with slight end ramps, parapets, and support piers)
-  box(stone, 0, 0.20, 0, 5.7, 0.44, 2.95);
-  // Approach ramps
-  for (const side of [-1, 1]) {
-    const ramp = box(stone, side * 3.02, 0.09, 0, 0.72, 0.22, 2.8);
-    ramp.rotation.z = -side * 0.34;
-    // Piers into river
-    box(stoneDark, side * 1.7, -0.28, -1.25, 0.55, 0.72, 0.55);
-    box(stoneDark, side * 1.7, -0.28, 1.25, 0.55, 0.72, 0.55);
-  }
-  for (const z of [-1.42, 1.42]) {
-    for (let x = -2.6; x <= 2.6; x += 0.65) {
-      box(stone, x, 0.62, z, 0.56, 0.36, 0.28);
-    }
-    for (const x of [-2.85, 2.85]) {
-      box(stone, x, 0.74, z, 0.48, 0.92, 0.46);
-    }
-  }
-
-  // Batched fire braziers
   const flames = [];
-  const flameOuterGeo = new T.ConeGeometry(0.19, 0.64, 7);
-  const flameCoreGeo = new T.ConeGeometry(0.09, 0.42, 6);
-  const addBrazier = (x, y, z, lit = true, withPost = true, scale = 1, withLight = true) => {
-    if (withPost) box(wood, x, y - 0.68, z, 0.14, 1.38, 0.14);
-    mesh(cyl, stoneDark, x, y - 0.05, z, 0.28 * scale, 0.18 * scale, 0.28 * scale);
-    const f = new T.Mesh(flameOuterGeo, new T.MeshBasicMaterial({ color: 0xffab44, transparent: true, opacity: 0.92 }));
-    f.position.set(x, y + 0.22 * scale, z);
-    f.scale.setScalar(scale);
-    scene.add(f);
-    const core = new T.Mesh(flameCoreGeo, new T.MeshBasicMaterial({ color: 0xfff0b3 }));
-    core.position.set(x, y + 0.15 * scale, z);
-    core.scale.setScalar(scale);
-    scene.add(core);
+  const smokeEmitters = [];
+  const emberEmitters = [];
+  const banners = [];
+  const winGlowMatSprite = new T.SpriteMaterial({
+    map: softTex,
+    color: 0xffb75e,
+    transparent: true,
+    opacity: 0.36,
+    blending: T.AdditiveBlending,
+    depthWrite: false
+  });
+
+  // Luminous additive gradient multi-layer teardrop flames
+  const flameOuterMat = new T.MeshBasicMaterial({ map: flameTex, color: 0xff8a3d, transparent: true, opacity: 0.85, blending: T.AdditiveBlending, depthWrite: false, side: T.DoubleSide });
+  const flameMidMat = new T.MeshBasicMaterial({ map: flameTex, color: 0xffd066, transparent: true, opacity: 0.92, blending: T.AdditiveBlending, depthWrite: false, side: T.DoubleSide });
+  const flameCoreMat = new T.MeshBasicMaterial({ map: flameTex, color: 0xfff8d6, transparent: true, opacity: 0.98, blending: T.AdditiveBlending, depthWrite: false });
+
+  function addFlameCluster(x, y, z, scale = 1, lit = true, withLight = true, lightRange = 11) {
+    const group = new T.Group();
+    group.position.set(x, y, z);
+    const f = new T.Mesh(flameGeo, flameOuterMat);
+    f.scale.set(1.12, 1.15, 1.12);
+    const mid = new T.Mesh(flameGeo, flameMidMat);
+    mid.scale.set(0.78, 0.88, 0.78);
+    mid.position.set(0.03, 0.02, -0.02);
+    mid.rotation.z = -0.14;
+    const core = new T.Mesh(flameGeo, flameCoreMat);
+    core.scale.set(0.42, 0.58, 0.42);
+    const tongue = new T.Mesh(flameGeo, flameOuterMat);
+    tongue.scale.set(0.58, 0.82, 0.58);
+    tongue.position.set(-0.07, 0.04, 0.05);
+    tongue.rotation.set(0.18, 0.5, 0.28);
+    group.add(f, mid, core, tongue);
+    group.scale.setScalar(scale);
+    scene.add(group);
+
     let l = null;
     if (withLight) {
-      l = new T.PointLight(0xffa44a, lit ? 16 * scale : 0, 11 * scale, 2);
+      l = new T.PointLight(0xff9f40, lit ? 16 * scale : 0, lightRange * scale, 2);
       l.position.set(x, y + 0.65 * scale, z);
       scene.add(l);
     }
     const glow = new T.Sprite(new T.SpriteMaterial({
       map: softTex,
-      color: 0xffaa52,
+      color: 0xffa042,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.26,
       blending: T.AdditiveBlending,
       depthWrite: false
     }));
-    glow.position.set(x, y + 0.25 * scale, z);
-    glow.scale.setScalar(3.8 * scale);
+    glow.position.set(x, y + 0.36 * scale, z);
+    glow.scale.setScalar(3.9 * scale);
     scene.add(glow);
-    f.visible = core.visible = glow.visible = lit;
-    const obj = { f, core, l, glow, lit, scale, baseY: y };
+
+    group.visible = glow.visible = lit;
+    const obj = { f: group, core, mid, tongue, l, glow, lit, scale, baseY: y };
     flames.push(obj);
     return obj;
-  };
+  }
+
+  function addBrazier(x, y, z, lit = true, withPost = true, scale = 1, withLight = true) {
+    if (withPost) {
+      // Stepped stone pedestal + wrought-iron fluted shaft + tripod brackets
+      mesh(cyl, stoneDark, x, y - 1.24, z, 0.24, 0.28, 0.24);
+      mesh(cyl, C.iron, x, y - 0.60, z, 0.068, 1.12, 0.068);
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2;
+        const strut = box(C.iron, x + Math.cos(a) * 0.14, y - 0.12, z + Math.sin(a) * 0.14, 0.032, 0.30, 0.032);
+        strut.rotation.set(Math.sin(a) * 0.55, 0, -Math.cos(a) * 0.55);
+      }
+    }
+    mesh(brazierBowlGeo, C.iron, x, y - 0.04, z, scale, scale, scale);
+    const bed = mesh(cyl12, emberBedMat, x, y + 0.18 * scale, z, 0.28 * scale, 0.03, 0.28 * scale, false);
+    const obj = addFlameCluster(x, y + 0.17 * scale, z, scale * 0.92, lit, withLight);
+    obj.bed = bed;
+    bed.visible = lit;
+    if (lit && scale >= 0.85) emberEmitters.push({ x, y: y + 0.28 * scale, z, ref: obj, rate: scale * 2.2 });
+    return obj;
+  }
+
+  function addGothicLantern(x, y, z, withLight = false) {
+    // Ornate wrought-iron standing lantern for bridge piers & gateposts
+    const g = new T.Group();
+    g.position.set(x, y, z);
+    const addP = (geo, m, px, py, pz, sx, sy, sz) => {
+      const o = new T.Mesh(geo, m);
+      o.position.set(px, py, pz);
+      o.scale.set(sx, sy, sz);
+      o.castShadow = true;
+      g.add(o);
+    };
+    addP(cyl, C.iron, 0, 0.06, 0, 0.14, 0.12, 0.14);
+    addP(cyl, C.iron, 0, 0.48, 0, 0.042, 0.78, 0.042);
+    addP(cube, C.iron, 0, 0.88, 0, 0.26, 0.05, 0.26);
+    addP(cube, C.lanternGlass, 0, 1.07, 0, 0.19, 0.30, 0.19);
+    for (const sx of [-0.10, 0.10]) for (const sz of [-0.10, 0.10]) {
+      addP(cube, C.iron, sx, 1.07, sz, 0.024, 0.33, 0.024);
+    }
+    const roofCap = new T.Mesh(new T.ConeGeometry(0.22, 0.22, 4), C.iron);
+    roofCap.position.y = 1.33;
+    roofCap.rotation.y = Math.PI / 4;
+    roofCap.castShadow = true;
+    g.add(roofCap);
+    addP(new T.OctahedronGeometry(0.045, 0), C.brass, 0, 1.48, 0, 1, 1.2, 1);
+    scene.add(g);
+
+    const glow = new T.Sprite(winGlowMatSprite);
+    glow.position.set(x, y + 1.08, z);
+    glow.scale.setScalar(2.4);
+    scene.add(glow);
+    if (withLight) {
+      const l = new T.PointLight(0xffb45c, 11, 9.5, 2);
+      l.position.set(x, y + 1.15, z);
+      scene.add(l);
+    }
+  }
 
   // Iconic Coiled-Sword Bonfire at Village Courtyard (-12, 9.6)
   {
     const { x, z } = WORLD.bonfire;
-    mesh(cyl12, mat(0x2d2926), x, 0.06, z, 0.95, 0.12, 0.95, false); // ash mound
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const r = mesh(rockgeo, stoneDark, x + Math.cos(a) * 0.72, 0.12, z + Math.sin(a) * 0.72, 0.22, 0.15, 0.22);
-      r.rotation.y = a;
+    // Layered conical ash mound
+    mesh(cyl16, mat(0x3a3632), x, 0.08, z, 1.18, 0.16, 1.18, false);
+    mesh(new T.ConeGeometry(0.76, 0.42, 12), mat(0x4b4640), x, 0.22, z, 1, 1, 1, true);
+    // Glowing cracked ember bed ring
+    mesh(cyl16, emberBedMat, x, 0.18, z, 0.68, 0.05, 0.68, false);
+    // Ring of angular weathered stones + small pale bone/skull details
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      const r = mesh(rockGeo, stoneDark, x + Math.cos(a) * 0.86, 0.14, z + Math.sin(a) * 0.86, 0.22, 0.15, 0.20);
+      r.rotation.set(rnd() * 0.4, a, rnd() * 0.3);
+    }
+    const boneMat = mat(0xc7bca5, { roughness: 0.85 });
+    for (let i = 0; i < 5; i++) {
+      const a = i * 1.25 + 0.4;
+      const bone = box(boneMat, x + Math.cos(a) * 0.42, 0.24, z + Math.sin(a) * 0.42, 0.34, 0.045, 0.045);
+      bone.rotation.set(0.3, a + 0.6, 0.35);
+      if (i % 2 === 0) {
+        mesh(new T.SphereGeometry(0.085, 8, 7), boneMat, x + Math.cos(a + 0.3) * 0.56, 0.22, z + Math.sin(a + 0.3) * 0.56, 1.0, 0.88, 1.12);
+      }
     }
     // Charred logs
-    for (let i = 0; i < 3; i++) {
-      const a = (i / 3) * Math.PI;
-      const log = box(mat(0x2a1f19), x, 0.14, z, 0.95, 0.11, 0.13);
-      log.rotation.set(0.25, a, 0.2);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI;
+      const log = mesh(cyl, mat(0x231a15), x, 0.20, z, 0.068, 1.05, 0.068);
+      log.rotation.set(Math.PI / 2 - 0.32, a, 0.25);
     }
-    // Coiled sword thrust into ash
+    // True helical twisted Coiled Sword (TubeGeometry!)
     const sw = new T.Group();
-    sw.position.set(x, 0.12, z);
-    sw.rotation.set(0.14, 0.4, -0.1);
-    const blade = new T.Mesh(new T.CylinderGeometry(0.025, 0.06, 1.45, 6), C.rustEdge);
-    blade.position.y = 0.72;
-    sw.add(blade);
-    const guard = new T.Mesh(cube, C.brass);
-    guard.position.y = 1.18;
-    guard.scale.set(0.46, 0.06, 0.07);
-    sw.add(guard);
-    const pommel = new T.Mesh(charGeo.sphere, C.brass);
-    pommel.position.y = 1.50;
-    pommel.scale.setScalar(0.06);
+    sw.position.set(x, 0.24, z);
+    sw.rotation.set(0.14, 0.42, -0.10);
+    const helixPts = [];
+    for (let i = 0; i <= 36; i++) {
+      const t = i / 36;
+      const a = t * Math.PI * 7.0;
+      const rad = (1 - t * 0.72) * 0.055;
+      helixPts.push(new T.Vector3(Math.cos(a) * rad, t * 1.24, Math.sin(a) * rad));
+    }
+    const coilGeo = new T.TubeGeometry(new T.CatmullRomCurve3(helixPts), 40, 0.024, 6, false);
+    const coil = new T.Mesh(coilGeo, C.rustEdge);
+    coil.castShadow = true;
+    sw.add(coil);
+    const coreBlade = new T.Mesh(new T.CylinderGeometry(0.015, 0.036, 1.28, 6), C.iron);
+    coreBlade.position.y = 0.64;
+    sw.add(coreBlade);
+    // Swept ornate S-curve crossguard + spiral grip + ringed pommel
+    const guardCurve = new T.CatmullRomCurve3([
+      new T.Vector3(-0.34, 1.32, 0.04),
+      new T.Vector3(-0.16, 1.20, -0.02),
+      new T.Vector3(0, 1.22, 0),
+      new T.Vector3(0.16, 1.20, 0.02),
+      new T.Vector3(0.34, 1.32, -0.04)
+    ]);
+    sw.add(new T.Mesh(new T.TubeGeometry(guardCurve, 18, 0.028, 6, false), C.brass));
+    const grip = new T.Mesh(new T.CylinderGeometry(0.028, 0.024, 0.34, 8), C.leatherDark);
+    grip.position.y = 1.40;
+    sw.add(grip);
+    const pommel = new T.Mesh(new T.TorusGeometry(0.068, 0.018, 7, 14), C.brass);
+    pommel.position.y = 1.62;
     sw.add(pommel);
     scene.add(sw);
-    addBrazier(x, 0.24, z, true, false, 1.35, true);
-    obstacles.push({ x, z, r: 0.62 });
+
+    const bf = addFlameCluster(x, 0.24, z, 1.22, true, true, 12.5);
+    emberEmitters.push({ x, y: 0.42, z, ref: bf, rate: 5.5 });
+    obstacles.push({ x, z, r: 0.68 });
   }
 
-  // Village Cottages (wider courtyard around the coiled-sword bonfire)
+  // Stone Village Well with timber A-frame roof (-12, 13.0)
+  {
+    const wx = -12.0, wz = 13.0;
+    mesh(cyl12, stoneDark, wx, 0.08, wz, 0.86, 0.16, 0.86, false);
+    mesh(cyl12, stone, wx, 0.46, wz, 0.66, 0.62, 0.66);
+    mesh(new T.TorusGeometry(0.62, 0.095, 8, 14), stoneLight, wx, 0.78, wz, 1, 1, 1).rotation.x = Math.PI / 2;
+    mesh(cyl12, mat(0x1b343d), wx, 0.66, wz, 0.54, 0.06, 0.54, false);
+    for (const s of [-1, 1]) {
+      box(timberDark, wx + s * 0.58, 1.38, wz, 0.11, 1.22, 0.11);
+      const rPlane = box(roofMat, wx, 2.08, wz + s * 0.34, 1.56, 0.08, 0.86);
+      rPlane.rotation.x = s * 0.64;
+    }
+    box(timberDark, wx, 2.34, wz, 1.62, 0.10, 0.10);
+    // Wooden windlass axle & hanging bucket
+    mesh(cyl, timber, wx, 1.52, wz, 0.045, 1.18, 0.045).rotation.z = Math.PI / 2;
+    mesh(cyl, mat(0x9a8c6c), wx, 1.22, wz, 0.012, 0.58, 0.012, false);
+    mesh(barrelGeo, timber, wx, 0.82, wz, 0.62, 0.42, 0.62);
+    obstacles.push({ x: wx, z: wz, r: 0.74 });
+  }
+
+  // Helper props: barrel, firewood pile, wooden signpost
+  const addBarrel = (x, z, scale = 1) => {
+    mesh(barrelGeo, timber, x, 0, z, scale, scale, scale);
+    for (const hy of [0.14, 0.48]) {
+      const hoop = mesh(new T.TorusGeometry(0.24 * scale, 0.015 * scale, 6, 12), C.iron, x, hy * scale, z, 1, 1, 1, false);
+      hoop.rotation.x = Math.PI / 2;
+    }
+  };
+  const addFirewood = (x, z, rot = 0) => {
+    const g = new T.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = rot;
+    for (let row = 0; row < 3; row++) {
+      const cnt = 4 - row;
+      for (let i = 0; i < cnt; i++) {
+        const l = new T.Mesh(cyl, timberDark);
+        l.scale.set(0.065, 0.62, 0.065);
+        l.rotation.x = Math.PI / 2;
+        l.position.set((i - (cnt - 1) / 2) * 0.135, 0.065 + row * 0.11, 0);
+        l.castShadow = true;
+        g.add(l);
+      }
+    }
+    scene.add(g);
+  };
+  // Wooden signpost at village-lane / main-road T-junction
+  {
+    const sx = -10.35, sz = 1.65;
+    box(timberDark, sx, 1.05, sz, 0.11, 2.1, 0.11);
+    const arrow = new T.Shape();
+    arrow.moveTo(0, -0.14); arrow.lineTo(0.88, -0.14); arrow.lineTo(1.08, 0); arrow.lineTo(0.88, 0.14); arrow.lineTo(0, 0.14); arrow.closePath();
+    const aGeo = new T.ExtrudeGeometry(arrow, { depth: 0.05, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.01, bevelSegments: 1 });
+    const sign1 = new T.Mesh(aGeo, timber);
+    sign1.position.set(sx - 0.05, 1.72, sz - 0.025);
+    sign1.rotation.y = 0.08;
+    sign1.castShadow = true;
+    scene.add(sign1);
+    const sign2 = new T.Mesh(aGeo, timber);
+    sign2.position.set(sx + 0.05, 1.38, sz - 0.025);
+    sign2.rotation.y = -Math.PI / 2 + 0.15;
+    sign2.castShadow = true;
+    scene.add(sign2);
+    obstacles.push({ x: sx, z: sz, r: 0.24 });
+  }
+
+  // Sculpted Half-Timbered Tudor Village Cottages (overhanging eaves, shutters, quoins, dormer, chimney smoke!)
   const houses = [
     [-8.4, 7.2, 3.1, 2.5],
     [-15.6, 7.2, 3.7, 2.9],
@@ -926,278 +634,661 @@ export function buildWorld(scene, palette, softTex) {
   ];
   const slates = [];
   const timberBits = [];
-  for (const [x, z, w, d] of houses) {
-    box(stone, x, 0.34, z, w + 0.2, 0.68, d + 0.2);
-    box(wood, x, 1.35, z, w, 1.65, d);
-    for (const side of [-1, 1]) {
-      const a = box(roof, x + side * w * 0.25, 2.48, z, w * 0.66, 0.12, d + 0.55);
-      a.rotation.z = -side * 0.58;
+
+  for (let hi = 0; hi < houses.length; hi++) {
+    const [x, z, w, d] = houses[hi];
+    // Stepped stone plinth foundation + alternating corner quoins
+    box(stoneDark, x, 0.18, z, w + 0.34, 0.36, d + 0.34);
+    box(stone, x, 0.50, z, w + 0.18, 0.34, d + 0.18);
+    // Warm weathered wattle-and-daub plaster main body
+    box(plaster, x, 1.46, z, w, 1.62, d);
+
+    // Corner timber posts + alternating stone quoins at base
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        timberBits.push({ x: x + sx * (w / 2 + 0.02), y: 1.46, z: z + sz * (d / 2 + 0.02), sx: 0.15, sy: 1.66, sz: 0.15, col: '#7e6145' });
+        box(stoneLight, x + sx * (w / 2 + 0.06), 0.38, z + sz * (d / 2 + 0.06), 0.24, 0.36, 0.24);
+      }
+      // Side wall horizontal beams & X-brace timbering (facing courtyard & road!)
+      timberBits.push({ x: x + sx * (w / 2 + 0.04), y: 0.72, z, sx: 0.09, sy: 0.11, sz: d + 0.08, col: '#7e6145' });
+      timberBits.push({ x: x + sx * (w / 2 + 0.04), y: 1.50, z, sx: 0.09, sy: 0.10, sz: d + 0.08, col: '#7e6145' });
+      timberBits.push({ x: x + sx * (w / 2 + 0.04), y: 2.24, z, sx: 0.11, sy: 0.12, sz: d + 0.10, col: '#7e6145' });
+      timberBits.push({ x: x + sx * (w / 2 + 0.04), y: 1.46, z, sx: 0.09, sy: 1.58, sz: 0.11, col: '#7e6145' });
+      for (const sz of [-1, 1]) {
+        timberBits.push({ x: x + sx * (w / 2 + 0.04), y: 1.12, z: z + sz * (d * 0.24), sx: 0.07, sy: 0.96, sz: 0.08, rx: sz * 0.62, col: '#7e6145' });
+      }
     }
-    // Gable triangles
+    // Front & back horizontal beams & middle studs
+    for (const sz of [-1, 1]) {
+      timberBits.push({ x, y: 0.72, z: z + sz * (d / 2 + 0.04), sx: w + 0.08, sy: 0.11, sz: 0.09, col: '#7e6145' });
+      timberBits.push({ x, y: 1.50, z: z + sz * (d / 2 + 0.04), sx: w + 0.08, sy: 0.10, sz: 0.09, col: '#7e6145' });
+      timberBits.push({ x, y: 2.24, z: z + sz * (d / 2 + 0.04), sx: w + 0.10, sy: 0.12, sz: 0.11, col: '#7e6145' });
+      for (const sx of [-0.22, 0.22]) {
+        timberBits.push({ x: x + sx * w, y: 1.46, z: z + sz * (d / 2 + 0.04), sx: 0.10, sy: 1.56, sz: 0.09, col: '#7e6145' });
+      }
+    }
+
+    // Plaster gable triangles + carved wooden bargeboards
+    const ridgeH = w * 0.36;
     const gableShape = new T.Shape();
     gableShape.moveTo(-w * 0.5, 0);
     gableShape.lineTo(w * 0.5, 0);
-    gableShape.lineTo(0, w * 0.32);
+    gableShape.lineTo(0, ridgeH);
     gableShape.closePath();
     const gableGeo = new T.ExtrudeGeometry(gableShape, { depth: 0.08, bevelEnabled: false });
-    for (const side of [-1, 1]) {
-      const g = new T.Mesh(gableGeo, wood);
-      g.position.set(x, 2.16, z + side * (d / 2) - 0.04);
+    const pitch = Math.atan2(ridgeH, w * 0.5);
+    const slopeLen = Math.hypot(w * 0.5, ridgeH) + 0.52;
+    const roofMidY = 2.26 + ridgeH * 0.5 + 0.02;
+
+    for (const sz of [-1, 1]) {
+      const g = new T.Mesh(gableGeo, plaster);
+      g.position.set(x, 2.26, z + sz * (d / 2) - 0.04);
       g.castShadow = true;
       g.receiveShadow = true;
       scene.add(g);
+      // Gable vertical king-post
+      timberBits.push({ x, y: 2.26 + ridgeH * 0.45, z: z + sz * (d / 2 + 0.04), sx: 0.11, sy: ridgeH * 0.9, sz: 0.09, col: '#7e6145' });
+      // Overhanging bargeboards
+      for (const sx of [-1, 1]) {
+        const bb = box(timberDark, x + sx * (w * 0.28), roofMidY - 0.04, z + sz * (d / 2 + 0.34), slopeLen + 0.06, 0.14, 0.08);
+        bb.rotation.z = -sx * pitch;
+      }
     }
-    box(dark, x, 0.79, z + d / 2 + 0.015, 0.62, 1.5, 0.06);
-    for (const xx of [-w * 0.32, w * 0.32]) {
-      box(dark, x + xx, 1.5, z + d / 2 + 0.025, 0.53, 0.66, 0.07);
-      box(goldWin, x + xx, 1.5, z + d / 2 + 0.065, 0.39, 0.51, 0.04, false);
-      box(wood, x + xx, 1.5, z + d / 2 + 0.10, 0.045, 0.51, 0.03, false);
-    }
-    box(stone, x + w * 0.3, 2.9, z - 0.3, 0.36, 1.05, 0.42);
-    for (let j = 0; j < 4; j++) {
-      timberBits.push({ x: x - w / 2 + j * (w / 3), y: 1.4, z: z + d / 2 + 0.08, sx: 0.10, sy: 1.6, sz: 0.10, col: '#68533e' });
-    }
-    for (const side of [-1, 1]) {
-      for (let j = 0; j < Math.ceil((w * 0.56) / 0.28); j++) {
-        const u = j * 0.28;
-        for (let k = 0; k < Math.ceil((d + 0.4) / 0.30); k++) {
+
+    // Deep overhanging pitched roof slabs + raised ridge cap + exposed rafter tails
+    const roofD = d + 0.78;
+    for (const sx of [-1, 1]) {
+      const rSlab = box(roofMat, x + sx * (w * 0.28), roofMidY, z, slopeLen, 0.11, roofD);
+      rSlab.rotation.z = -sx * pitch;
+      // Instanced overlapping weathered slate shingles
+      const rows = Math.ceil(slopeLen / 0.28);
+      const cols = Math.ceil(roofD / 0.30);
+      for (let j = 0; j < rows; j++) {
+        const frac = (j + 0.5) / rows - 0.5;
+        const distAlong = frac * slopeLen;
+        for (let k = 0; k < cols; k++) {
+          const isMoss = dr() < 0.09;
           slates.push({
-            x: x + side * (u + 0.06) * 0.84,
-            y: 2.48 + (w * 0.25 - u * 0.84) * 0.64 + 0.085,
-            z: z - d / 2 - 0.12 + k * 0.30 + (j % 2) * 0.08,
+            x: x + sx * (w * 0.28) + sx * distAlong * Math.cos(pitch),
+            y: roofMidY - distAlong * Math.sin(pitch) + 0.078,
+            z: z - roofD / 2 + (k + 0.5) * (roofD / cols) + (j % 2) * 0.07,
             sx: 0.29,
-            sy: 0.045,
+            sy: 0.036,
             sz: 0.27,
-            rz: -side * 0.58,
-            col: ['#555b5c', '#464d50', '#677075', '#3d4448'][Math.floor(dr() * 4)]
+            rz: -sx * (pitch + 0.05),
+            col: isMoss ? '#49563a' : ['#4b545c', '#3c444c', '#5e6870', '#343c43'][Math.floor(dr() * 4)]
           });
         }
       }
-      for (const xx of [-w * 0.46, w * 0.46]) {
-        timberBits.push({ x: x + xx, y: 1.35, z: z + side * (d * 0.5 + 0.08), sx: 0.13, sy: 1.7, sz: 0.13, col: '#68533e' });
+      // Exposed rafter tails along eaves
+      for (let rz = z - d / 2; rz <= z + d / 2; rz += 0.58) {
+        timberBits.push({ x: x + sx * (w * 0.5 + 0.28), y: 2.18, z: rz, sx: 0.28, sy: 0.075, sz: 0.075, rz: -sx * pitch, col: '#402e1f' });
       }
     }
+    // Raised slate ridge beam cap
+    box(stoneDark, x, 2.26 + ridgeH + 0.16, z, 0.20, 0.16, roofD + 0.06);
+
+    // Optional roof dormer facing camera (+X) on the 2 larger houses
+    if (w >= 3.4) {
+      box(plaster, x + w * 0.31, roofMidY + 0.24, z, 0.72, 0.58, 0.76);
+      for (const sz of [-1, 1]) {
+        const drf = box(roofMat, x + w * 0.34, roofMidY + 0.60, z + sz * 0.25, 0.88, 0.07, 0.60);
+        drf.rotation.x = sz * 0.58;
+      }
+      box(timberDark, x + w * 0.31 + 0.36, roofMidY + 0.24, z, 0.05, 0.44, 0.46, false);
+      box(winGlowMat, x + w * 0.31 + 0.39, roofMidY + 0.24, z, 0.025, 0.36, 0.38, false);
+    }
+
+    // Recessed timber front door (+Z) with stone doorstep, iron hinges & mini canopy awning
+    const fz = z + d / 2;
+    box(stoneLight, x, 0.11, fz + 0.28, 1.05, 0.22, 0.48);
+    box(timberDark, x, 0.88, fz + 0.03, 0.80, 1.48, 0.09);
+    box(timber, x, 0.86, fz + 0.055, 0.62, 1.38, 0.07);
+    box(C.iron, x - 0.14, 1.18, fz + 0.10, 0.32, 0.04, 0.02, false);
+    box(C.iron, x - 0.14, 0.56, fz + 0.10, 0.32, 0.04, 0.02, false);
+    mesh(new T.TorusGeometry(0.04, 0.01, 5, 10), C.brass, x + 0.20, 0.86, fz + 0.10, 1, 1, 1, false);
+    const awning = box(roofMat, x, 1.72, fz + 0.26, 1.06, 0.07, 0.48);
+    awning.rotation.x = 0.42;
+
+    // Leaded-glass mullioned glowing windows + hinged shutters + warm glow sprite
+    const addWindow = (wx, wy, wz, rotY) => {
+      const wg = new T.Group();
+      wg.position.set(wx, wy, wz);
+      wg.rotation.y = rotY;
+      const wp = (m, px, py, pz, sx, sy, sz, sh = false) => {
+        const o = new T.Mesh(cube, m);
+        o.position.set(px, py, pz);
+        o.scale.set(sx, sy, sz);
+        o.castShadow = sh;
+        wg.add(o);
+      };
+      wp(timberDark, 0, 0, 0.02, 0.56, 0.66, 0.06, true); // frame
+      wp(stoneLight, 0, -0.35, 0.07, 0.64, 0.08, 0.14, true); // sill
+      wp(timberDark, 0, 0.35, 0.06, 0.64, 0.08, 0.12, true); // lintel
+      wp(winGlowMat, 0, 0, 0.048, 0.42, 0.52, 0.02); // warm leaded gradient glass
+      wp(timberDark, 0, 0, 0.062, 0.045, 0.54, 0.02); // vertical mullion
+      wp(timberDark, 0, 0, 0.062, 0.44, 0.045, 0.02); // horizontal mullion
+      // Slightly ajar hinged wooden shutters
+      for (const s of [-1, 1]) {
+        const sh = new T.Mesh(cube, timber);
+        sh.scale.set(0.20, 0.58, 0.035);
+        sh.position.set(s * 0.37, 0, 0.07);
+        sh.rotation.y = -s * 0.28;
+        sh.castShadow = true;
+        wg.add(sh);
+      }
+      scene.add(wg);
+      const sp = new T.Sprite(winGlowMatSprite);
+      sp.position.set(wx + Math.sin(rotY) * 0.22, wy, wz + Math.cos(rotY) * 0.22);
+      sp.scale.setScalar(1.9);
+      scene.add(sp);
+    };
+    addWindow(x - w * 0.34, 1.48, fz, 0);
+    addWindow(x + w * 0.34, 1.48, fz, 0);
+    // Extra window on the courtyard-facing / camera-facing side (+X or -X)
+    const sideDir = x < -12 ? 1 : -1;
+    addWindow(x + sideDir * (w / 2), 1.48, z, sideDir * (Math.PI / 2));
+
+    // Stepped stone chimney with corbeled crown & terracotta pot + smoke emitter
+    const chX = x + (hi % 2 ? -w * 0.28 : w * 0.28);
+    const chZ = z - d * 0.16;
+    const chTop = 2.26 + ridgeH + 0.62;
+    box(stoneDark, chX, chTop - 0.55, chZ, 0.46, 1.15, 0.46);
+    box(stoneLight, chX, chTop + 0.04, chZ, 0.58, 0.14, 0.58);
+    mesh(cyl, clayMat, chX, chTop + 0.22, chZ, 0.13, 0.28, 0.13);
+    smokeEmitters.push({ x: chX, y: chTop + 0.38, z: chZ, phase: hi * 1.7 });
+
+    // Snug storytelling props beside cottages
+    addBarrel(x + w * 0.5 + 0.28, z - d * 0.22, 0.95);
+    if (hi % 2 === 0) addBarrel(x + w * 0.5 + 0.54, z + 0.18, 0.80);
+    addFirewood(x - w * 0.5 - 0.34, z + d * 0.2, Math.PI / 2);
+
     obstacles.push({ x, z, r: Math.max(w, d) * 0.51 });
   }
 
-  // Village fence with proper OPEN GATE around x = -12
+  // Village fence with OPEN GATE at x = -12 + ornate Gothic gate lanterns
   const fenceBits = [];
   for (let x = -17.2; x <= -6.2; x += 0.58) {
     if (Math.abs(x + 12.0) < 1.25) continue;
-    fenceBits.push({ x, y: 0.58, z: 4.1, sx: 0.12, sy: 1.15, sz: 0.12, col: '#6f5941' });
+    fenceBits.push({ x, y: 0.58, z: 4.1, sx: 0.13, sy: 1.18, sz: 0.13, ry: (dr() - 0.5) * 0.12, col: '#8c6f52' });
     if (Math.abs(x + 0.3 + 12.0) >= 1.25 && x < -6.6) {
-      fenceBits.push({ x: x + 0.29, y: 0.72, z: 4.1, sx: 0.60, sy: 0.09, sz: 0.08, col: '#7d664c' });
-      fenceBits.push({ x: x + 0.29, y: 0.38, z: 4.1, sx: 0.60, sy: 0.09, sz: 0.08, col: '#7d664c' });
+      fenceBits.push({ x: x + 0.29, y: 0.78, z: 4.1, sx: 0.62, sy: 0.085, sz: 0.075, col: '#9c7e5e' });
+      fenceBits.push({ x: x + 0.29, y: 0.38, z: 4.1, sx: 0.62, sy: 0.085, sz: 0.075, col: '#9c7e5e' });
     }
   }
-  // Gateposts with warm torches & bridgehead torches
-  addBrazier(-13.35, 1.55, 4.1, true, true, 0.9, true);
-  addBrazier(-10.65, 1.55, 4.1, true, true, 0.9, false);
-  addBrazier(-3.8, 1.55, -1.35, true, true, 0.9, true);
-  addBrazier(3.8, 1.55, 1.35, true, true, 0.9, true);
+  for (const gx of [-13.38, -10.62]) {
+    box(stoneDark, gx, 0.62, 4.1, 0.52, 1.24, 0.52);
+    box(stoneLight, gx, 1.28, 4.1, 0.62, 0.14, 0.62);
+    addGothicLantern(gx, 1.35, 4.1, gx < -12);
+  }
 
-  // Eastern Boss Plaza (古石廣場 at 10.5, 0, r = 5.2)
+  // True Arched Masonry Stone Bridge (渡鴉石橋) with voussoir rings, cutwater piers & 4 Gothic lanterns!
+  {
+    const span = new T.Mesh(bridgeArchGeo, stone);
+    span.castShadow = true;
+    span.receiveShadow = true;
+    scene.add(span);
+    // Radial keystone voussoir blocks along the quadratic arch curve
+    for (const sz of [-1.49, 1.49]) {
+      for (let i = 1; i <= 7; i++) {
+        const t = i / 8;
+        const u = 1 - t;
+        const vx = u * u * -1.82 + 2 * u * t * 0 + t * t * 1.82;
+        const vy = u * u * -0.58 + 2 * u * t * 0.78 + t * t * -0.58;
+        const txv = 2 * u * 1.82 + 2 * t * 1.82;
+        const tyv = 2 * u * 1.36 + 2 * t * -1.36;
+        const vBlock = box(stoneLight, vx, vy + 0.09, sz, i === 4 ? 0.34 : 0.28, i === 4 ? 0.24 : 0.19, 0.09);
+        vBlock.rotation.z = Math.atan2(tyv, txv);
+      }
+    }
+    // Approach ramps & triangular cutwater piers
+    for (const side of [-1, 1]) {
+      const ramp = box(stone, side * 3.06, 0.11, 0, 0.76, 0.22, 2.86);
+      ramp.rotation.z = -side * 0.34;
+      for (const sz of [-1.52, 1.52]) {
+        const pier = box(stoneDark, side * 2.08, -0.18, sz, 0.62, 0.92, 0.62);
+        pier.rotation.y = Math.PI / 4;
+      }
+    }
+    // Beveled stone parapet walls, baluster pillars & 4 corner lantern piers
+    for (const sz of [-1.44, 1.44]) {
+      box(stoneDark, 0, 0.50, sz, 5.4, 0.16, 0.30);
+      box(stoneLight, 0, 0.88, sz, 5.5, 0.11, 0.36);
+      for (let bx = -2.25; bx <= 2.25; bx += 0.50) {
+        mesh(cyl, stone, bx, 0.69, sz, 0.085, 0.28, 0.085);
+      }
+      for (const px of [-2.85, 2.85]) {
+        box(stoneDark, px, 0.68, sz, 0.52, 0.98, 0.50);
+        box(stoneLight, px, 1.21, sz, 0.62, 0.12, 0.60);
+        addGothicLantern(px, 1.27, sz, (px < 0 && sz < 0) || (px > 0 && sz > 0));
+      }
+    }
+  }
+
+  // Eastern Boss Plaza (古石廣場 at 10.5, 0, r = 5.2) with engraved rune mosaic & fluted ruined columns
   {
     const { x: px, z: pz, r: pr } = WORLD.plaza;
-    const disc = mesh(cyl12, stoneDark, px, 0.015, pz, pr + 0.35, 0.05, pr + 0.35, false);
-    disc.rotation.y = Math.PI / 12;
-    const inner = mesh(new T.RingGeometry(2.4, 2.75, 32), mat(0x9b947f, { roughness: 0.9 }), px, 0.045, pz, 1, 1, 1, false);
-    inner.rotation.x = -Math.PI / 2;
-    const outer = mesh(new T.RingGeometry(4.4, 4.75, 32), mat(0x9b947f, { roughness: 0.9 }), px, 0.045, pz, 1, 1, 1, false);
-    outer.rotation.x = -Math.PI / 2;
+    const plazaMat = mat(0xc8c3b4, { map: plazaTex, bumpMap: plazaTex, bumpScale: 0.14, roughness: 0.84 });
+    mesh(cyl16, stoneDark, px, 0.01, pz, pr + 0.55, 0.03, pr + 0.55, false); // outer bevel step
+    const disc = new T.Mesh(new T.CylinderGeometry(pr + 0.2, pr + 0.28, 0.04, 32), [stoneDark, plazaMat, stoneDark]);
+    disc.position.set(px, 0.025, pz);
+    disc.receiveShadow = true;
+    scene.add(disc);
 
-    // 8 weathered broken stone pillars around perimeter (leave West x<6 and South z>4 open)
+    // Low perimeter curb segments (leaving wide West and South entrances)
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
       const cx = px + Math.cos(a) * (pr - 0.15);
       const cz = pz + Math.sin(a) * (pr - 0.15);
-      if (Math.abs(cz) < 1.9 && cx < px) continue; // West entrance
-      if (Math.abs(cx - px) < 1.9 && cz > pz) continue; // South entrance
-      const h = 1.6 + (i % 3) * 0.95;
-      box(stoneDark, cx, 0.18, cz, 0.92, 0.36, 0.92);
-      mesh(cyl12, stone, cx, 0.36 + h / 2, cz, 0.34, h, 0.34);
-      if (i === 1 || i === 3 || i === 5 || i === 7) {
-        addBrazier(cx, 0.42 + h, cz, true, false, 0.85, i === 1 || i === 5);
+      if (Math.abs(cz) < 1.9 && cx < px) continue;
+      if (Math.abs(cx - px) < 1.9 && cz > pz) continue;
+      const isTall = i === 1 || i === 3 || i === 5 || i === 7;
+      const h = isTall ? 2.65 : 1.45 + (i % 2) * 0.65;
+      // Molded square plinth + torus base + fluted column shaft
+      box(stoneDark, cx, 0.20, cz, 1.04, 0.34, 1.04);
+      const baseTorus = mesh(new T.TorusGeometry(0.39, 0.08, 7, 14), stoneLight, cx, 0.42, cz, 1, 1, 1);
+      baseTorus.rotation.x = Math.PI / 2;
+      const shaft = mesh(isTall ? colGeo : colBrokenGeo, stone, cx, 0.42 + h / 2, cz, 1, h, 1);
+      shaft.rotation.y = a;
+      if (isTall) {
+        // Stepped carved capital + wrought-iron fire brazier
+        box(stoneLight, cx, 0.42 + h + 0.12, cz, 0.96, 0.22, 0.96);
+        box(stoneDark, cx, 0.42 + h + 0.26, cz, 0.78, 0.10, 0.78);
+        addBrazier(cx, 0.42 + h + 0.34, cz, true, false, 0.92, i === 1 || i === 5);
       }
-      obstacles.push({ x: cx, z: cz, r: 0.56 });
+      obstacles.push({ x: cx, z: cz, r: 0.58 });
+    }
+    // Fallen broken column drums outside plaza rim
+    for (const [fx, fz, ry] of [[15.3, -4.6, 0.7], [16.1, 3.6, -0.5]]) {
+      const drum = mesh(colBrokenGeo, stone, fx, 0.36, fz, 0.95, 1.35, 0.95);
+      drum.rotation.set(Math.PI / 2, ry, 0.3);
+      obstacles.push({ x: fx, z: fz, r: 0.62 });
+    }
+    // Two weathered tattered heraldic banners flanking West plaza entrance
+    const bMat = C.redCloth;
+    for (const bz of [-2.15, 2.15]) {
+      mesh(cyl, C.iron, 6.0, 1.65, bz, 0.055, 3.3, 0.055);
+      box(C.iron, 6.0, 3.05, bz, 0.06, 0.06, 0.72);
+      const bData = makeBannerGeo();
+      const bm = new T.Mesh(bData.geo, bMat);
+      bm.position.set(6.0, 3.02, bz);
+      bm.rotation.y = Math.PI / 2;
+      bm.castShadow = true;
+      scene.add(bm);
+      banners.push({ mesh: bm, ...bData, phase: bz });
+      obstacles.push({ x: 6.0, z: bz, r: 0.22 });
     }
   }
 
-  // Watchtower (守望烽火塔) with ACCURATELY GRADED STAIRCASE & OPEN NORTH ENTRANCE
+  // Battlemented Gothic Watchtower (守望烽火塔) with corner quoins, arrow slits, corbels & Great Beacon!
   const { x: tx, z: tz, topY } = WORLD.tower;
   const { zStart, zEnd } = WORLD.stairs;
-  box(stone, tx, topY / 2 - 0.05, tz, 3.2, topY - 0.1, 3.2);
-  box(stone, tx, topY - 0.12, tz, 3.6, 0.24, 3.6); // flush top deck at y = topY (3.36)
-  // Battlements on corners & mid-edges, SKIPPING the north stair opening (ix=0, iz=-1)!
-  for (let ix = -1; ix <= 1; ix++) {
-    for (let iz = -1; iz <= 1; iz++) {
-      if (ix === 0 && iz === 0) continue;
-      if (ix === 0 && iz === -1) continue; // Open entrance for stairs!
-      box(stone, tx + ix * 1.44, topY + 0.34, tz + iz * 1.44, 0.62, 0.68, 0.62);
+  // Battered flared plinth base + main stone shaft
+  box(stoneDark, tx, 0.38, tz, 3.65, 0.76, 3.65);
+  box(stone, tx, topY / 2 + 0.05, tz, 3.18, topY - 0.12, 3.18);
+  // Alternating corner stone quoins
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      for (let q = 0; q < 6; q++) {
+        const alt = q % 2 === 0;
+        box(stoneLight, tx + sx * 1.56, 0.92 + q * 0.38, tz + sz * 1.56, alt ? 0.36 : 0.24, 0.28, alt ? 0.24 : 0.36);
+      }
     }
   }
-  // 12 solid steps from zStart (7.8) to zEnd (11.4), rising flush from 0 to topY (3.36)
+  // Recessed arrow slits on East/West/South walls + timber door on South
+  for (const side of [-1, 1]) {
+    box(darkRecess, tx + side * 1.60, 1.95, tz, 0.08, 0.78, 0.14, false);
+    box(darkRecess, tx + side * 1.60, 2.08, tz, 0.08, 0.10, 0.42, false);
+    box(stoneLight, tx + side * 1.60, 1.52, tz, 0.14, 0.08, 0.36, false);
+  }
+  box(darkRecess, tx, 1.95, tz + 1.60, 0.14, 0.78, 0.08, false);
+  box(darkRecess, tx, 2.08, tz + 1.60, 0.42, 0.10, 0.08, false);
+
+  // Corbeled machicolation stone brackets under overhanging upper deck
+  for (let i = -3; i <= 3; i++) {
+    if (i === 0) continue;
+    for (const s of [-1, 1]) {
+      box(stoneDark, tx + i * 0.44, topY - 0.30, tz + s * 1.68, 0.16, 0.28, 0.28);
+      box(stoneDark, tx + s * 1.68, topY - 0.30, tz + i * 0.44, 0.28, 0.28, 0.16);
+    }
+  }
+  // Overhanging upper parapet deck (flush top at y = topY = 3.36)
+  box(stoneLight, tx, topY - 0.11, tz, 3.68, 0.22, 3.68);
+  // Battlement merlons with beveled capstones — SKIPPING open north stair entrance (ix=0, iz=-1)!
+  for (let ix = -1; ix <= 1; ix++) {
+    for (let iz = -1; iz <= 1; iz++) {
+      if ((ix === 0 && iz === 0) || (ix === 0 && iz === -1)) continue;
+      box(stone, tx + ix * 1.46, topY + 0.34, tz + iz * 1.46, 0.64, 0.68, 0.64);
+      box(stoneLight, tx + ix * 1.46, topY + 0.72, tz + iz * 1.46, 0.74, 0.10, 0.74);
+    }
+  }
+  // 12 accurately graded solid stone steps with cap treads & stepped balustrades (0 -> 3.36)
   const stepCount = 12;
   const stepDepth = (zEnd - zStart) / stepCount;
   for (let i = 0; i < stepCount; i++) {
     const h = ((i + 1) / stepCount) * topY;
     const sz = zStart + (i + 0.5) * stepDepth;
     box(stone, tx, h / 2, sz, 1.78, h, stepDepth + 0.04);
-    // Low cheek-walls flanking the staircase
+    box(stoneLight, tx, h - 0.025, sz, 1.82, 0.05, stepDepth + 0.07, false);
     if (i % 2 === 1) {
       for (const side of [-1, 1]) {
-        box(stoneDark, tx + side * 0.96, h / 2 + 0.18, sz, 0.18, h + 0.36, stepDepth * 2.02);
+        box(stoneDark, tx + side * 0.96, h / 2 + 0.20, sz, 0.20, h + 0.40, stepDepth * 2.02);
+        box(stoneLight, tx + side * 0.96, h + 0.42, sz, 0.26, 0.08, stepDepth * 2.08);
       }
     }
   }
-  // Unlit Beacon Brazier on top of watchtower
-  const beacon = addBrazier(tx, topY + 0.36, tz + 0.1, false, false, 1.55, true);
+  // Flanking stair-foot wrought-iron braziers
+  addBrazier(tx - 1.28, 1.55, zStart - 0.05, true, true, 0.88, false);
+  addBrazier(tx + 1.28, 1.55, zStart - 0.05, true, true, 0.88, true);
 
-  // 2 Ruined Ember Relic Shrines
+  // Monumental Great Beacon Cauldron on tower deck (unlit until stage 2)
+  mesh(cyl12, stoneDark, tx, topY + 0.14, tz + 0.1, 0.68, 0.28, 0.68);
+  const beacon = addBrazier(tx, topY + 0.34, tz + 0.1, false, false, 1.75, true);
+  emberEmitters.push({ x: tx, y: topY + 0.85, z: tz + 0.1, ref: beacon, rate: 7.5 });
+
+  // 2 Gothic Pointed-Arch Ember Relic Shrines with rotating astrolabe rings
   const relicMeshes = [];
+  const relicRingGeo = new T.TorusGeometry(0.42, 0.028, 7, 22);
   for (const rel of WORLD.relics) {
-    mesh(cyl12, stoneDark, rel.x, 0.1, rel.z, 1.45, 0.2, 1.45, false);
-    box(stone, rel.x, 0.52, rel.z, 0.65, 0.72, 0.65);
-    // Two flanking arch pillars
-    for (const side of [-1, 1]) {
-      box(stoneDark, rel.x + side * 1.05, 1.25, rel.z - 0.65, 0.38, 2.3, 0.38);
-      obstacles.push({ x: rel.x + side * 1.05, z: rel.z - 0.65, r: 0.36 });
+    mesh(cyl12, stoneDark, rel.x, 0.035, rel.z, 1.75, 0.07, 1.75, false);
+    mesh(cyl12, stone, rel.x, 0.085, rel.z, 1.25, 0.06, 1.25, false);
+    // Pointed Gothic stone arch
+    const arch = new T.Mesh(gothicArchGeo, stone);
+    arch.position.set(rel.x, 0.18, rel.z - 0.72);
+    arch.castShadow = true;
+    arch.receiveShadow = true;
+    scene.add(arch);
+    obstacles.push({ x: rel.x - 1.08, z: rel.z - 0.72, r: 0.38 });
+    obstacles.push({ x: rel.x + 1.08, z: rel.z - 0.72, r: 0.38 });
+    // Carved stone altar pedestal
+    box(stoneDark, rel.x, 0.60, rel.z, 0.72, 0.62, 0.72);
+    box(stoneLight, rel.x, 0.94, rel.z, 0.88, 0.10, 0.88);
+    // Leaning weathered mossy gravestones nearby
+    for (const s of [-1, 1]) {
+      const gs = box(stoneDark, rel.x + s * 1.95, 0.42, rel.z + 0.65, 0.44, 0.82, 0.12);
+      gs.rotation.set(0.12, -s * 0.45, s * 0.18);
     }
-    box(stone, rel.x, 2.48, rel.z - 0.65, 2.6, 0.32, 0.44);
-    const crystal = new T.Mesh(
-      new T.OctahedronGeometry(0.28, 0),
-      new T.MeshBasicMaterial({ color: 0xffd27a })
-    );
-    crystal.position.set(rel.x, 1.32, rel.z);
+    // Floating golden relic crystal + counter-rotating brass armillary rings
+    const crystal = new T.Mesh(new T.OctahedronGeometry(0.26, 0), new T.MeshBasicMaterial({ color: 0xffe08a }));
+    crystal.position.set(rel.x, 1.56, rel.z);
+    const ring1 = new T.Mesh(relicRingGeo, C.brass);
+    const ring2 = new T.Mesh(relicRingGeo, C.brass);
+    ring2.scale.setScalar(1.22);
+    ring2.rotation.x = Math.PI / 2;
+    crystal.add(ring1, ring2);
     scene.add(crystal);
     const halo = new T.Sprite(new T.SpriteMaterial({
       map: softTex,
-      color: 0xffbe55,
+      color: 0xffc055,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.62,
       blending: T.AdditiveBlending,
       depthWrite: false
     }));
-    halo.position.set(rel.x, 1.32, rel.z);
-    halo.scale.setScalar(2.4);
+    halo.position.set(rel.x, 1.56, rel.z);
+    halo.scale.setScalar(2.7);
     scene.add(halo);
-    relicMeshes.push({ def: rel, crystal, halo, collected: false });
+    relicMeshes.push({ def: rel, crystal, ring1, ring2, halo, collected: false });
   }
 
-  // Helper to keep trees/foliage clear of roads, village, plaza, tower, bridge, and shrines
+  // Clearance helper
   const isClearZone = (x, z, pad = 0) => {
-    if (Math.abs(x) < 3.6 + pad) return true; // river
-    if (Math.abs(z) < 2.2 + pad && x > -16 && x < 16) return true; // main E-W road
-    if (Math.abs(x + 12) < 1.9 + pad && z > -2 && z < 11) return true; // village N-S lane
-    if (x < -5.2 + pad && x > -18.8 - pad && z > 2.8 - pad && z < 17 + pad) return true; // village
-    if (Math.hypot(x - WORLD.plaza.x, z - WORLD.plaza.z) < WORLD.plaza.r + 1.5 + pad) return true; // boss plaza
-    if (Math.abs(x - tx) < 3.0 + pad && z > 4.2 && z < 16.2 + pad) return true; // tower + stairs road
+    if (Math.abs(x) < 3.6 + pad) return true;
+    if (Math.abs(z) < 2.2 + pad && x > -16.5 && x < 16) return true;
+    if (Math.abs(x + 12) < 2.0 + pad && z > -2 && z < 14.5) return true;
+    if (x < -5.2 + pad && x > -18.8 - pad && z > 2.8 - pad && z < 17.5 + pad) return true;
+    if (Math.hypot(x - WORLD.plaza.x, z - WORLD.plaza.z) < WORLD.plaza.r + 1.6 + pad) return true;
+    if (Math.abs(x - tx) < 3.1 + pad && z > 4.2 && z < 16.5 + pad) return true;
     for (const rel of WORLD.relics) {
-      if (Math.hypot(x - rel.x, z - rel.z) < 3.0 + pad) return true;
+      if (Math.hypot(x - rel.x, z - rel.z) < 3.3 + pad) return true;
     }
-    if (Math.hypot(x + 9.5, z + 8.5) < 2.2) return true; // NW stalker
-    if (Math.hypot(x - 15.0, z + 8.2) < 2.2) return true; // NE sentinel
-    if (Math.hypot(x - 5.2, z - 6.2) < 2.4) return true; // SE stalker
+    if (Math.hypot(x + 9.5, z + 8.5) < 2.2) return true;
+    if (Math.hypot(x - 15.0, z + 8.2) < 2.2) return true;
+    if (Math.hypot(x - 5.2, z - 6.2) < 2.4) return true;
     return false;
   };
 
-  // Batched Pine Trees (trunks + 3 foliage tiers)
+  // Tightly-fitted organic beveled flagstone paths with subtle mossy seams
+  const paving = [];
+  const paveCols = ['#7e796a', '#8c8675', '#6e6c5e', '#827c6c', '#656458'];
+  const addStone = (x, z, sx, sz, y = 0.01) => {
+    paving.push({
+      x,
+      y: y + (dr() - 0.5) * 0.008,
+      z,
+      sx,
+      sy: 0.16,
+      sz,
+      rx: (dr() - 0.5) * 0.04,
+      ry: dr() * Math.PI * 2,
+      rz: (dr() - 0.5) * 0.04,
+      col: paveCols[Math.floor(dr() * paveCols.length)]
+    });
+  };
+  for (let x = -14.2; x <= 6.2; x += 0.54) {
+    if (Math.abs(x) < 3.22) continue;
+    for (let j = -1.5; j <= 1.5; j += 1) {
+      if (dr() < 0.03) continue;
+      addStone(x + (dr() - 0.5) * 0.18, j * 0.56 + (dr() - 0.5) * 0.16, 0.56 + dr() * 0.24, 0.52 + dr() * 0.22);
+    }
+  }
+  // Weathered tapering loose flagstones at western road end
+  for (let i = 0; i < 24; i++) {
+    const t = i / 24;
+    if (dr() < t * 0.45) continue;
+    addStone(-14.5 - t * 4.4 + (dr() - 0.5) * 0.45, (dr() - 0.5) * (2.3 - t * 1.15), 0.36 + dr() * 0.28, 0.34 + dr() * 0.24);
+  }
+  // Village N-S lane + courtyard hearthstones around bonfire
+  for (let z = 1.1; z <= 8.2; z += 0.52) {
+    for (let j = -1.5; j <= 1.5; j += 1) {
+      if (dr() < 0.03) continue;
+      addStone(-12.0 + j * 0.50 + (dr() - 0.5) * 0.15, z + (dr() - 0.5) * 0.15, 0.52 + dr() * 0.20, 0.48 + dr() * 0.20);
+    }
+  }
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    addStone(WORLD.bonfire.x + Math.cos(a) * 1.52, WORLD.bonfire.z + Math.sin(a) * 1.52, 0.58 + dr() * 0.16, 0.52 + dr() * 0.16);
+  }
+  // Plaza-to-tower path
+  for (let z = 4.9; z <= 7.6; z += 0.52) {
+    for (let j = -1.5; j <= 1.5; j += 1) {
+      addStone(tx + j * 0.52 + (dr() - 0.5) * 0.14, z + (dr() - 0.5) * 0.14, 0.54 + dr() * 0.18, 0.50 + dr() * 0.18);
+    }
+  }
+  // Bridge flagstones
+  for (let x = -2.45; x <= 2.45; x += 0.52) {
+    for (let z = -0.95; z <= 0.95; z += 0.52) {
+      addStone(x + (dr() - 0.5) * 0.08, z + (dr() - 0.5) * 0.08, 0.56, 0.54, 0.43);
+    }
+  }
+  instances(flagGeo, rockInstMat, paving, false);
+
+  // Riverbank rocks, stepping boulders & riverside reeds/cattails
+  const rocks = [];
+  const reeds = [];
+  const cattails = [];
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 58; i++) {
+      const z = -33 + i * 1.15;
+      if (Math.abs(z) < 1.95) continue;
+      rocks.push({
+        x: side * (2.15 + rnd() * 0.72),
+        y: -0.08,
+        z,
+        sx: 0.24 + rnd() * 0.52,
+        sy: 0.18 + rnd() * 0.28,
+        sz: 0.28 + rnd() * 0.58,
+        ry: rnd() * 6.28,
+        col: rnd() < 0.35 ? '#5c664a' : rnd() < 0.65 ? '#7c8075' : '#63675e'
+      });
+      if (rnd() < 0.32) {
+        const rx = side * (1.78 + rnd() * 0.38);
+        for (let k = 0; k < 5; k++) {
+          const rh = 0.65 + rnd() * 0.55;
+          reeds.push({
+            x: rx + (rnd() - 0.5) * 0.35,
+            y: -0.28 + rh / 2,
+            z: z + (rnd() - 0.5) * 0.45,
+            sx: 0.018,
+            sy: rh,
+            sz: 0.018,
+            rx: (rnd() - 0.5) * 0.22,
+            rz: (rnd() - 0.5) * 0.22,
+            col: '#4a5a34'
+          });
+          if (k === 0) cattails.push({ x: rx, y: -0.28 + rh * 0.88, z, sx: 0.045, sy: 0.18, sz: 0.045, col: '#4a3122' });
+        }
+      }
+    }
+  }
+  instances(cyl, mat(0xffffff), reeds, false);
+  instances(cyl, mat(0xffffff), cattails, false);
+
+  // Layered Nordic Pine Trees (5 serrated drooping whorls + buttress roots) + Gnarled Dead Trees!
   const trunks = [];
-  const canopies = [];
-  const treeColors = ['#384c35', '#475738', '#293e34', '#3f5137'];
-  for (let i = 0; i < 120; i++) {
+  const roots = [];
+  const whorls = [];
+  const treeColors = ['#2e432d', '#3b4f32', '#22362c', '#354830', '#445536'];
+  for (let i = 0; i < 122; i++) {
     const x = (rnd() - 0.5) * 56;
     const z = (rnd() - 0.5) * 62;
-    if (isClearZone(x, z, 0.9)) continue;
-    const h = 2.8 + rnd() * 4.2;
-    trunks.push({ x, y: h * 0.36, z, sx: 0.16, sy: h * 0.72, sz: 0.17, rz: (rnd() - 0.5) * 0.1, col: '#574738' });
-    for (let k = 0; k < 3; k++) {
-      canopies.push({
-        x: x + (rnd() - 0.5) * 0.32,
-        y: h * 0.45 + k * h * 0.19,
-        z,
-        sx: h * (0.31 - k * 0.05),
-        sy: h * 0.58,
-        sz: h * (0.31 - k * 0.05),
-        ry: rnd() * 6.28,
-        col: treeColors[Math.floor(rnd() * treeColors.length)]
+    if (isClearZone(x, z, 0.95)) continue;
+    const isDead = rnd() < 0.18;
+    const h = 3.2 + rnd() * 4.4;
+    if (isDead) {
+      // Sculpted gnarled twisted dead ash tree with forked TubeGeometry branches
+      const trunkCurve = new T.CatmullRomCurve3([
+        new T.Vector3(0, 0, 0),
+        new T.Vector3((rnd() - 0.5) * 0.35, h * 0.32, (rnd() - 0.5) * 0.35),
+        new T.Vector3((rnd() - 0.5) * 0.55, h * 0.65, (rnd() - 0.5) * 0.55),
+        new T.Vector3((rnd() - 0.5) * 0.45, h * 0.92, (rnd() - 0.5) * 0.45)
+      ]);
+      const dg = new T.Group();
+      dg.position.set(x, 0, z);
+      const tm = new T.Mesh(new T.TubeGeometry(trunkCurve, 8, 0.13, 6, false), deadBarkMat);
+      tm.castShadow = true;
+      dg.add(tm);
+      for (let b = 0; b < 3; b++) {
+        const ba = (b / 3) * Math.PI * 2 + rnd();
+        const by = h * (0.45 + b * 0.15);
+        const bc = new T.CatmullRomCurve3([
+          new T.Vector3(0, by, 0),
+          new T.Vector3(Math.cos(ba) * 0.85, by + 0.55, Math.sin(ba) * 0.85),
+          new T.Vector3(Math.cos(ba + 0.3) * 1.45, by + 0.85, Math.sin(ba + 0.3) * 1.45)
+        ]);
+        const bm = new T.Mesh(new T.TubeGeometry(bc, 5, 0.048, 5, false), deadBarkMat);
+        bm.castShadow = true;
+        dg.add(bm);
+      }
+      scene.add(dg);
+    } else {
+      trunks.push({ x, y: h * 0.42, z, sx: 1.0, sy: h * 0.84, sz: 1.0, rz: (rnd() - 0.5) * 0.07, col: '#695543' });
+      const tiers = 5;
+      for (let k = 0; k < tiers; k++) {
+        const frac = k / (tiers - 1);
+        const rad = h * (0.34 - frac * 0.21);
+        const th = h * (0.36 - frac * 0.12);
+        whorls.push({
+          x: x + (rnd() - 0.5) * 0.12,
+          y: h * (0.28 + frac * 0.54),
+          z: z + (rnd() - 0.5) * 0.12,
+          sx: rad,
+          sy: th,
+          sz: rad,
+          ry: k * 0.72 + rnd() * 0.6,
+          col: treeColors[Math.floor(rnd() * treeColors.length)]
+        });
+      }
+    }
+    // Flared buttress roots gripping soil
+    for (let r = 0; r < 4; r++) {
+      const ra = (r / 4) * Math.PI * 2 + rnd() * 0.6;
+      roots.push({
+        x: x + Math.cos(ra) * 0.28,
+        y: 0.08,
+        z: z + Math.sin(ra) * 0.28,
+        sx: 0.08,
+        sy: 0.55,
+        sz: 0.08,
+        rx: 0,
+        ry: -ra,
+        rz: 1.15,
+        col: isDead ? '#4f4840' : '#584737'
       });
     }
-    obstacles.push({ x, z, r: 0.40 });
+    obstacles.push({ x, z, r: 0.42 });
   }
-  instances(cyl, mat(0xffffff, { map: timberTex, bumpMap: timberTex, bumpScale: 0.18 }), trunks, true);
-  instances(cone, mat(0xffffff), canopies, true);
+  instances(trunkGeo, barkMat, trunks, true);
+  instances(cyl, mat(0xffffff), roots, false);
+  instances(pineWhorlGeo, mat(0xffffff, { flatShading: true, side: T.DoubleSide, roughness: 0.94 }), whorls, true);
 
-  // Batched cobblestones along E-W road, village lane, and plaza-to-tower path
-  const paving = [];
-  const paveCols = ['#7c7765', '#96907b', '#6d6e5e', '#a59d84'];
-  const addPave = (x, z, sx, sz) => {
-    paving.push({ x, y: 0.015, z, sx, sy: 0.032, sz, ry: (dr() - 0.5) * 0.28, col: paveCols[Math.floor(dr() * paveCols.length)] });
-  };
-  for (let x = -14.2; x <= 6.2; x += 0.62) {
-    if (Math.abs(x) < 3.15) continue;
-    for (let j = 0; j < 4; j++) addPave(x + (dr() - 0.5) * 0.14, (j - 1.5) * 0.52, 0.54, 0.46);
-  }
-  // Weathered tapering cobblestones at western & southern road ends
-  for (let i = 0; i < 16; i++) {
-    const t = i / 16;
-    if (dr() < t * 0.55) continue;
-    addPave(-14.6 - t * 3.8 + (dr() - 0.5) * 0.4, (dr() - 0.5) * (2.1 - t * 1.1), 0.36 + dr() * 0.2, 0.32 + dr() * 0.18);
-  }
-  for (let z = 1.1; z <= 8.2; z += 0.58) {
-    for (let j = 0; j < 3; j++) addPave(-12 + (j - 1) * 0.52, z, 0.48, 0.48);
-  }
-  for (let z = 4.6; z <= 7.6; z += 0.56) {
-    for (let j = 0; j < 3; j++) addPave(10.5 + (j - 1) * 0.54, z, 0.52, 0.48);
-  }
-  // Bridge paving slabs
-  for (let x = -2.6; x <= 2.6; x += 0.42) {
-    for (let z = -1.05; z <= 1.05; z += 0.42) {
-      paving.push({ x: x + (dr() - 0.5) * 0.04, y: 0.43, z: z + (dr() - 0.5) * 0.04, sx: 0.36, sy: 0.04, sz: 0.34, ry: (dr() - 0.5) * 0.08, col: paveCols[Math.floor(dr() * paveCols.length)] });
-    }
-  }
-  instances(cube, mat(0xffffff), paving, false);
-
-  // Scattered rocks, debris, shrubs & moss
-  const rocks = [];
-  const occupied = (x, z) => obstacles.some(o => Math.hypot(o.x - x, o.z - z) < o.r + 0.22);
-  for (let i = 0; i < 480; i++) {
+  // Scattered mossy faceted boulders, ferns & tiny pale glowing mushrooms near shrines
+  const occupied = (x, z) => obstacles.some(o => Math.hypot(o.x - x, o.z - z) < o.r + 0.24);
+  for (let i = 0; i < 340; i++) {
     const x = (dr() - 0.5) * 58;
     const z = (dr() - 0.5) * 64;
     if (isClearZone(x, z, 0) || occupied(x, z)) continue;
-    const s = 0.06 + dr() * 0.24;
-    rocks.push({ x, y: s * 0.28, z, sx: s * (0.9 + dr() * 0.4), sy: s * 0.48, sz: s, rx: dr(), ry: dr() * 6.28, col: ['#8b8879', '#5a5648', '#797866', '#9d9078'][Math.floor(dr() * 4)] });
+    const s = 0.08 + dr() * 0.28;
+    rocks.push({
+      x,
+      y: s * 0.28,
+      z,
+      sx: s * (0.9 + dr() * 0.45),
+      sy: s * 0.52,
+      sz: s,
+      ry: dr() * 6.28,
+      col: dr() < 0.25 ? '#5c6648' : ['#8b8879', '#5a5648', '#797866', '#9d9078'][Math.floor(dr() * 4)]
+    });
   }
-  // Moss around tower & plaza
-  for (let i = 0; i < 160; i++) {
-    const a = dr() * 6.28;
-    const rr = 1.65 + dr() * 0.55;
-    rocks.push({ x: tx + Math.cos(a) * rr, y: 0.03, z: tz + Math.sin(a) * rr, sx: 0.1 + dr() * 0.14, sy: 0.03, sz: 0.14 + dr() * 0.16, ry: a, col: dr() < 0.5 ? '#535e34' : '#6e6c4a' });
-  }
-  instances(rockgeo, mat(0xffffff), rocks, false);
+  instances(rockGeo, rockInstMat, rocks, false);
 
-  const shrubs = [];
-  for (let i = 0; i < 130; i++) {
-    const x = (dr() - 0.5) * 54;
-    const z = (dr() - 0.5) * 58;
-    if (isClearZone(x, z, 0.5) || occupied(x, z)) continue;
-    for (let j = 0; j < 3; j++) {
-      const s = 0.14 + dr() * 0.30;
-      shrubs.push({ x: x + (dr() - 0.5) * 0.55, y: s * 0.34, z: z + (dr() - 0.5) * 0.55, sx: s, sy: s * 0.62, sz: s, ry: dr() * 6.28, col: dr() < 0.5 ? '#4c5731' : '#37472f' });
+  const ferns = [];
+  for (let i = 0; i < 240; i++) {
+    const x = (dr() - 0.5) * 55;
+    const z = (dr() - 0.5) * 60;
+    if (isClearZone(x, z, 0.3) || occupied(x, z)) continue;
+    const s = 0.35 + dr() * 0.48;
+    ferns.push({
+      x,
+      y: 0.01,
+      z,
+      sx: s,
+      sy: s * (0.75 + dr() * 0.4),
+      sz: s,
+      ry: dr() * 6.28,
+      col: ['#455630', '#36492c', '#536238'][Math.floor(dr() * 3)]
+    });
+  }
+  instances(fernGeo, mat(0xffffff, { side: T.DoubleSide, roughness: 0.94 }), ferns, false);
+
+  // Subtle glowing pale-teal forest mushrooms around the 2 relic shrines
+  const mushCaps = [];
+  const mushStems = [];
+  for (const rel of WORLD.relics) {
+    for (let i = 0; i < 12; i++) {
+      const a = dr() * Math.PI * 2;
+      const rr = 1.9 + dr() * 1.4;
+      const mx = rel.x + Math.cos(a) * rr;
+      const mz = rel.z + Math.sin(a) * rr;
+      const ms = 0.7 + dr() * 0.7;
+      mushStems.push({ x: mx, y: 0.06 * ms, z: mz, sx: 0.025 * ms, sy: 0.12 * ms, sz: 0.025 * ms, col: '#cfc9b8' });
+      mushCaps.push({ x: mx, y: 0.13 * ms, z: mz, sx: 0.09 * ms, sy: 0.055 * ms, sz: 0.09 * ms, col: '#9ee0cf' });
     }
   }
-  instances(new T.IcosahedronGeometry(1, 0), mat(0xffffff), shrubs, false);
-  instances(cube, mat(0xffffff, { roughness: 0.92 }), slates, false);
-  instances(cube, mat(0xffffff), timberBits, true);
-  instances(cube, mat(0xffffff), fenceBits, true);
+  instances(cyl, mat(0xffffff), mushStems, false);
+  instances(new T.SphereGeometry(1, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.55), new T.MeshBasicMaterial({ color: 0xffffff }), mushCaps, false);
 
-  // Wind-swaying instanced grass blades (custom vertex shader)
+  instances(cube, mat(0xffffff, { roughness: 0.88 }), slates, false);
+  instances(cube, mat(0xebd8c0, { map: timberTex, bumpMap: timberTex, bumpScale: 0.12 }), timberBits, true);
+  instances(cube, mat(0xf0dec6, { map: timberTex, bumpMap: timberTex, bumpScale: 0.12 }), fenceBits, true);
+
+  // Wind-swaying instanced grass blades
   const grassBlades = [];
-  const bladeCols = ['#4c552b', '#62613a', '#6b7042', '#3a4126', '#83805a'];
-  for (let i = 0; i < 11000; i++) {
+  const bladeCols = ['#4e592d', '#64663c', '#6f7545', '#3b4327', '#86845d'];
+  for (let i = 0; i < 11500; i++) {
     const x = (dr() - 0.5) * 56;
     const z = (dr() - 0.5) * 62;
-    if (isClearZone(x, z, -0.3) || occupied(x, z)) continue;
+    if (isClearZone(x, z, -0.35) || occupied(x, z)) continue;
     const patch = Math.sin(x * 1.15 + Math.cos(z * 0.72)) * Math.cos(z * 0.68);
     if (patch < -0.22 && dr() < 0.78) continue;
     grassBlades.push({
@@ -1224,7 +1315,7 @@ export function buildWorld(scene, palette, softTex) {
       '#include <begin_vertex>',
       `#include <begin_vertex>
       #ifdef USE_INSTANCING
-      float sway = sin(uTime * 2.2 + instanceMatrix[3][0] * 0.7 + instanceMatrix[3][2] * 0.5) * 0.09 * position.y;
+      float sway = sin(uTime * 2.2 + instanceMatrix[3][0] * 0.7 + instanceMatrix[3][2] * 0.5) * 0.095 * position.y;
       transformed.x += sway;
       transformed.z += sway * 0.45;
       #endif`
@@ -1232,21 +1323,15 @@ export function buildWorld(scene, palette, softTex) {
   };
   instances(bladeGeo, bladeMat, grassBlades, false);
 
-  // Batched soft contact shadows under all obstacles (1 draw call instead of ~120!)
+  // Batched soft contact shadows under all obstacles (1 draw call)
   const shadowGeo = new T.PlaneGeometry(1, 1);
   shadowGeo.rotateX(-Math.PI / 2);
-  const shadowMat = new T.MeshBasicMaterial({
-    map: softTex,
-    color: 0x141a14,
-    transparent: true,
-    opacity: 0.36,
-    depthWrite: false
-  });
-  instances(shadowGeo, shadowMat, obstacles.map(o => ({ x: o.x, y: 0.018, z: o.z, sx: o.r * 3.0, sy: 1, sz: o.r * 2.5 })), false);
+  const shadowMat = new T.MeshBasicMaterial({ map: softTex, color: 0x111711, transparent: true, opacity: 0.38, depthWrite: false });
+  instances(shadowGeo, shadowMat, obstacles.map(o => ({ x: o.x, y: 0.018, z: o.z, sx: o.r * 3.1, sy: 1, sz: o.r * 2.6 })), false);
 
   // Drifting low ground mist sprites
   const fogs = [];
-  const fogMat = new T.SpriteMaterial({ map: softTex, color: 0x9eb4c2, transparent: true, opacity: 0.055, depthWrite: false });
+  const fogMat = new T.SpriteMaterial({ map: softTex, color: 0xa2b8c7, transparent: true, opacity: 0.055, depthWrite: false });
   for (let i = 0; i < 24; i++) {
     const p = new T.Sprite(fogMat);
     p.position.set((dr() - 0.5) * 54, 0.6 + dr() * 1.6, (dr() - 0.5) * 58);
@@ -1260,7 +1345,7 @@ export function buildWorld(scene, palette, softTex) {
   const rainPos = new Float32Array(rainCount * 6);
   const rainGeo = new T.BufferGeometry();
   rainGeo.setAttribute('position', new T.BufferAttribute(rainPos, 3));
-  const rainMat = new T.LineBasicMaterial({ color: 0x9cb8d1, transparent: true, opacity: 0.0, depthWrite: false });
+  const rainMat = new T.LineBasicMaterial({ color: 0x9ebcd6, transparent: true, opacity: 0.0, depthWrite: false });
   const rain = new T.LineSegments(rainGeo, rainMat);
   rain.frustumCulled = false;
   scene.add(rain);
@@ -1285,6 +1370,9 @@ export function buildWorld(scene, palette, softTex) {
     rainGeo,
     rainPos,
     drops,
-    waterClock
+    waterClock,
+    smokeEmitters,
+    emberEmitters,
+    banners
   };
 }

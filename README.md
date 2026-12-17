@@ -35,7 +35,9 @@ RPG/
 ├── index.html            # 遊戲入口、HUD 與覆蓋視窗
 ├── styles.css            # 暗黑奇幻 UI 與行動版觸控樣式
 ├── game.js               # 主迴圈、碰撞、魂系戰鬥、敵人 AI、任務與存檔
-├── models.js             # 程式化貼圖、3D 角色骨架模型與批次化世界建構
+├── models.js             # 建築（都鐸木架屋、拱橋、烽火塔、古石廣場）與自然環境建構
+├── characters.js         # 精細 3D 骨架角色（騎士、頭目灰脊、迷霧惡狼、朽甲哨兵）
+├── textures.js           # 程式化 PBR 貼圖、凹凸紋理、符文地磚與金屬環境反射
 ├── audio.js              # Web Audio API 程式化環境音與戰鬥音效
 ├── sw.js                 # PWA Service Worker 離線快取
 ├── manifest.webmanifest  # PWA 安裝設定

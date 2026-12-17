@@ -1,13 +1,15 @@
-const CACHE = 'ashen-hollow-pwa-v2';
+const CACHE = 'ashen-hollow-pwa-v4';
 const ROOT = new URL('./', self.location.href);
 const ENGINE = 'https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js';
 const CORE = [
   './',
   './index.html',
-  './styles.css?v=2',
-  './game.js?v=2',
-  './models.js?v=2',
-  './audio.js?v=2',
+  './styles.css?v=4',
+  './game.js?v=4',
+  './models.js?v=4',
+  './characters.js?v=4',
+  './textures.js?v=4',
+  './audio.js?v=4',
   './manifest.webmanifest',
   './icons/apple-touch-icon.png',
   './icons/icon-192.png',
@@ -21,7 +23,7 @@ self.addEventListener('install', e => {
     try {
       await c.add(new Request(ENGINE, { mode: 'cors', credentials: 'omit' }));
     } catch {
-      // Allow install even if CDN is briefly unreachable; engine will cache on fetch.
+      // Allow install even if CDN is briefly unreachable; engine caches on fetch.
     }
     await self.skipWaiting();
   })());
@@ -62,7 +64,22 @@ self.addEventListener('fetch', e => {
     return;
   }
 
-  // Cache-first for pinned Three.js module & same-origin static assets (versioned via ?v=2)
+  // Network-first for same-origin JS/CSS/manifest so edits never get stuck behind stale cache
+  if (sameScope && /\.(js|css|webmanifest)$/i.test(u.pathname)) {
+    e.respondWith((async () => {
+      const c = await caches.open(CACHE);
+      try {
+        const res = await fetch(r);
+        if (res.ok) c.put(r, res.clone());
+        return res;
+      } catch {
+        return (await c.match(r)) || Response.error();
+      }
+    })());
+    return;
+  }
+
+  // Cache-first for pinned Three.js CDN module & immutable icons
   if (r.url === ENGINE || sameScope) {
     e.respondWith((async () => {
       const c = await caches.open(CACHE);

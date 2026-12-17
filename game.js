@@ -1,7 +1,7 @@
 // Core game loop, Souls-like combat, multi-enemy AI, quests, bonfire progression & UI for Ashen Hollow.
 import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js';
-import { SoundEngine } from './audio.js?v=2';
-import { WORLD, createPalette, createSoftTexture, buildHero, buildWolf, buildSentinel, buildWorld } from './models.js?v=2';
+import { SoundEngine } from './audio.js?v=4';
+import { WORLD, createPalette, createSoftTexture, buildHero, buildWolf, buildSentinel, buildWorld } from './models.js?v=4';
 
 const SAVE_KEY = 'ashen-hollow-save-v2';
 const $ = id => document.getElementById(id);
@@ -130,17 +130,21 @@ function resize() {
 resize();
 window.addEventListener('resize', resize);
 
-const ambient = new T.HemisphereLight(0xa3bdd6, 0x3b3024, 0.82);
+const ambient = new T.HemisphereLight(0xaec8e0, 0x3e3226, 0.92);
 scene.add(ambient);
-const sun = new T.DirectionalLight(0xd2dfea, 2.3);
+const sun = new T.DirectionalLight(0xd6e3ee, 2.45);
 sun.position.set(-15, 29, 14);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.normalBias = 0.035;
+sun.shadow.normalBias = 0.032;
 sun.shadow.radius = 2.5;
 sun.shadow.bias = -0.0004;
 Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 85 });
 scene.add(sun, sun.target);
+// Opposing warm rim light to sculpt metallic armor & fur silhouettes
+const rimLight = new T.DirectionalLight(0xffcb94, 0.65);
+rimLight.position.set(18, 16, -16);
+scene.add(rimLight, rimLight.target);
 
 // Build shared palette & 3D world
 const softTex = createSoftTexture();
@@ -617,7 +621,8 @@ function syncWorldState() {
   }
   const lit = prog.stage >= 2;
   world.beacon.lit = lit;
-  world.beacon.f.visible = world.beacon.core.visible = world.beacon.glow.visible = lit;
+  world.beacon.f.visible = world.beacon.glow.visible = lit;
+  if (world.beacon.bed) world.beacon.bed.visible = lit;
   if (!lit && world.beacon.l) world.beacon.l.intensity = 0;
 }
 
@@ -1719,20 +1724,58 @@ function updateAtmosphere(dt) {
   sun.intensity = T.MathUtils.lerp(T.MathUtils.lerp(2.45, 1.65, wetFactor), 2.95, dawnFactor);
   ambient.intensity = T.MathUtils.lerp(T.MathUtils.lerp(0.95, 0.88, wetFactor), 1.12, dawnFactor);
 
-  // Flames flicker & proximity fire audio
+  // Flames flicker (multi-layer teardrop tongues) & proximity fire audio
   let nearestFire = 999;
   for (const f of world.flames) {
     if (!f.lit) continue;
-    const v = 1 + Math.sin(simTime * 15 + f.f.position.x * 1.7) * 0.13;
-    f.f.scale.set(f.scale, f.scale * v, f.scale);
-    f.core.scale.set(f.scale, f.scale * v, f.scale);
+    const ph = f.f.position.x * 1.7 + f.f.position.z * 0.9;
+    const v = 1 + Math.sin(simTime * 15 + ph) * 0.14;
+    f.f.scale.set(f.scale * (0.96 + 0.05 * Math.cos(simTime * 11 + ph)), f.scale * v, f.scale * (0.96 + 0.05 * Math.sin(simTime * 13 + ph)));
+    if (f.mid) f.mid.rotation.z = -0.12 + Math.sin(simTime * 18 + ph) * 0.14;
+    if (f.tongue) f.tongue.rotation.z = 0.24 + Math.cos(simTime * 16 - ph) * 0.18;
     if (f.l) f.l.intensity = (16 + Math.sin(simTime * 11 + f.f.position.z) * 3) * f.scale;
-    f.glow.material.opacity = 0.18 + 0.055 * Math.sin(simTime * 12 + f.f.position.x);
+    f.glow.material.opacity = 0.20 + 0.055 * Math.sin(simTime * 12 + f.f.position.x);
     f.glow.scale.setScalar((3.8 + 0.25 * Math.sin(simTime * 8 + f.f.position.z)) * f.scale);
     const d = Math.hypot(player.x - f.f.position.x, player.z - f.f.position.z);
     if (d < nearestFire) nearestFire = d;
   }
   sfx.updateAmbience(dt, wetFactor, Math.max(0, 1 - nearestFire / 8.5));
+
+  // Subtle flicker on hero hip-lantern (brighter in mist/rain)
+  if (player.rig.lanternLight) {
+    player.rig.lanternLight.intensity = (4.8 + wetFactor * 2.2) + Math.sin(simTime * 14) * 0.45;
+  }
+
+  // Rising bonfire & brazier ember sparks + gentle chimney smoke wisps (capped for perf)
+  if (particles.length < 95) {
+    for (const em of world.emberEmitters || []) {
+      if (!em.ref.lit) continue;
+      if (Math.random() < dt * em.rate && Math.hypot(em.x - camTarget.x, em.z - camTarget.z) < 22) {
+        spawnParticles(em.x, em.y, em.z, Math.random() < 0.5 ? 0xffb347 : 0xffe08a, 1, 0.55, 0.14, -1.6, 1.35);
+      }
+    }
+    for (const sm of world.smokeEmitters || []) {
+      if (Math.random() < dt * 1.15 && Math.hypot(sm.x - camTarget.x, sm.z - camTarget.z) < 26) {
+        const m = new T.SpriteMaterial({ map: softTex, color: 0xaab4bc, transparent: true, opacity: 0.22, depthWrite: false });
+        const sp = new T.Sprite(m);
+        sp.position.set(sm.x + (Math.random() - 0.5) * 0.12, sm.y, sm.z + (Math.random() - 0.5) * 0.12);
+        sp.scale.setScalar(0.55 + Math.random() * 0.45);
+        scene.add(sp);
+        particles.push({ o: sp, vx: 0.28 + Math.random() * 0.16, vy: 0.82 + Math.random() * 0.28, vz: -0.14, g: -0.05, t: 2.6, dur: 2.6, smoke: true });
+      }
+    }
+  }
+
+  // Gentle wind wave on heraldic plaza banners
+  for (const b of world.banners || []) {
+    const p = b.geo.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const v = Math.floor(i / (b.cols + 1)) / b.rows;
+      p.setZ(i, Math.sin(simTime * 3.4 + v * 5.0 + b.phase) * v * 0.18 + v * 0.08);
+    }
+    p.needsUpdate = true;
+    b.geo.computeVertexNormals();
+  }
 
   // River ripples
   for (const r of world.ripples) {
@@ -1773,11 +1816,13 @@ function updateAtmosphere(dt) {
     world.rainGeo.attributes.position.needsUpdate = true;
   }
 
-  // Relics bobbing
+  // Relics bobbing + counter-rotating brass armillary rings
   for (const r of world.relicMeshes) {
     if (r.collected) continue;
     r.crystal.rotation.y += dt * 1.4;
-    r.crystal.position.y = 1.32 + Math.sin(simTime * 2.8 + r.def.x) * 0.14;
+    r.crystal.position.y = 1.56 + Math.sin(simTime * 2.8 + r.def.x) * 0.14;
+    if (r.ring1) r.ring1.rotation.x += dt * 1.8;
+    if (r.ring2) r.ring2.rotation.z -= dt * 1.4;
     r.halo.position.y = r.crystal.position.y;
   }
 
@@ -1874,14 +1919,14 @@ function drawMinimap(obj) {
 }
 
 // Camera zoom & controls
-let zoomGoal = 1.15;
+let zoomGoal = 1.22;
 function setZoom(val) {
-  zoomGoal = T.MathUtils.clamp(val, 0.9, 2.25);
-  ui.zoomBtn.classList.toggle('active', zoomGoal > 1.35);
-  ui.zoomBtn.textContent = zoomGoal > 1.35 ? '遠景' : '近景';
+  zoomGoal = T.MathUtils.clamp(val, 0.9, 2.65);
+  ui.zoomBtn.classList.toggle('active', zoomGoal > 1.5);
+  ui.zoomBtn.textContent = zoomGoal > 1.5 ? '遠景' : '近景';
 }
-setZoom(1.15);
-ui.zoomBtn.addEventListener('click', () => { sfx.ui(); setZoom(zoomGoal > 1.35 ? 1.05 : 1.78); });
+setZoom(1.22);
+ui.zoomBtn.addEventListener('click', () => { sfx.ui(); setZoom(zoomGoal > 1.5 ? 1.12 : 2.08); });
 renderer.domElement.addEventListener('wheel', e => {
   e.preventDefault();
   setZoom(zoomGoal - e.deltaY * 0.0014);
@@ -2316,7 +2361,8 @@ function loop(now) {
     pt.o.position.x += pt.vx * dt;
     pt.o.position.y += pt.vy * dt;
     pt.o.position.z += pt.vz * dt;
-    pt.o.material.opacity = Math.max(0, pt.t / pt.dur);
+    if (pt.smoke) pt.o.scale.addScalar(dt * 0.42);
+    pt.o.material.opacity = Math.max(0, (pt.t / pt.dur) * (pt.smoke ? 0.24 : 1));
     if (pt.t <= 0) {
       scene.remove(pt.o);
       pt.o.material.dispose();
@@ -2327,10 +2373,10 @@ function loop(now) {
   // Camera follow (gentle slow orbit around bonfire on title screen)
   const camLerp = 1 - Math.exp(-dt * 6);
   if (mode === 'title') {
-    const desiredZoom = 1.65;
+    const desiredZoom = 1.92;
     camera.zoom += (desiredZoom - camera.zoom) * camLerp;
     camera.updateProjectionMatrix();
-    tmpLerp.set(WORLD.bonfire.x, 0.85, WORLD.bonfire.z - 0.8);
+    tmpLerp.set(WORLD.bonfire.x + 0.1, 0.95, WORLD.bonfire.z - 0.8);
     camTarget.lerp(tmpLerp, camLerp);
     const orbit = Math.PI * 0.25 + Math.sin(simTime * 0.14) * 0.35;
     camera.position.set(camTarget.x + Math.cos(orbit) * 24, camTarget.y + 19, camTarget.z + Math.sin(orbit) * 24);
@@ -2351,6 +2397,8 @@ function loop(now) {
 
   sun.target.position.copy(camTarget);
   sun.position.set(camTarget.x - 15, 29 + camTarget.y * 0.4, camTarget.z + 14);
+  rimLight.target.position.copy(camTarget);
+  rimLight.position.set(camTarget.x + 18, 16 + camTarget.y * 0.4, camTarget.z - 16);
 
   // Lock-on diamond marker
   if (lockedEnemy && !lockedEnemy.dead && mode === 'play') {
