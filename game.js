@@ -1,7 +1,8 @@
 // Core game loop, Souls-like combat, multi-enemy AI, quests, bonfire progression & UI for Ashen Hollow.
-import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js';
-import { SoundEngine } from './audio.js?v=4';
-import { WORLD, createPalette, createSoftTexture, buildHero, buildWolf, buildSentinel, buildWorld } from './models.js?v=4';
+import * as T from 'three';
+import { SoundEngine } from './audio.js?v=5';
+import { WORLD, createPalette, createSoftTexture, buildHero, buildWolf, buildSentinel, buildWorld } from './models.js?v=5';
+import { createPostFX } from './postfx.js?v=5';
 
 const SAVE_KEY = 'ashen-hollow-save-v2';
 const $ = id => document.getElementById(id);
@@ -62,6 +63,7 @@ const ui = {
   bfLeave: $('bfLeave'),
   pauseModal: $('pauseModal'),
   resumeBtn: $('resumeBtn'),
+  fxToggleBtn: $('fxToggleBtn'),
   restartFromPause: $('restartFromPause'),
   victoryModal: $('victoryModal'),
   vicStats: $('vicStats'),
@@ -93,13 +95,13 @@ try {
   ui.error.textContent = '此裝置無法啟動 WebGL，請確認瀏覽器支援硬體加速。';
   throw err;
 }
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = T.PCFSoftShadowMap;
 renderer.outputColorSpace = T.SRGBColorSpace;
 renderer.toneMapping = T.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.18;
+renderer.toneMappingExposure = 1.15;
 document.body.prepend(renderer.domElement);
 
 const scene = new T.Scene();
@@ -113,19 +115,22 @@ const colSunDusk = new T.Color(0xd2dfea);
 const colSunDawn = new T.Color(0xf6cfa0);
 
 scene.background = colSkyDusk.clone();
-scene.fog = new T.FogExp2(0x283641, 0.019);
+scene.fog = new T.FogExp2(0x283641, 0.0145);
 
-const camera = new T.OrthographicCamera(-10, 10, 10, -10, 0.1, 180);
-const camTarget = new T.Vector3(WORLD.bonfire.x, 0.8, WORLD.bonfire.z - 0.8);
+// Telephoto isometric PerspectiveCamera preserves exact 45-degree controls while adding true 3D parallax & horizon depth
+const camera = new T.PerspectiveCamera(30, window.innerWidth / Math.max(1, window.innerHeight), 0.5, 260);
+const camTarget = new T.Vector3(WORLD.bonfire.x, 1.2, WORLD.bonfire.z - 0.8);
+let postFX = null;
+let fxEnabled = true;
 function resize() {
-  const a = window.innerWidth / Math.max(1, window.innerHeight);
-  const s = a < 1 ? 11.8 : 10.6;
-  camera.left = -s * a;
-  camera.right = s * a;
-  camera.top = s;
-  camera.bottom = -s;
+  const w = window.innerWidth;
+  const h = Math.max(1, window.innerHeight);
+  const a = w / h;
+  camera.aspect = a;
+  camera.fov = a < 1 ? 38 : 30;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(w, h);
+  if (postFX) postFX.setSize(w, h);
 }
 resize();
 window.addEventListener('resize', resize);
@@ -135,7 +140,8 @@ scene.add(ambient);
 const sun = new T.DirectionalLight(0xd6e3ee, 2.45);
 sun.position.set(-15, 29, 14);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+const shadowRes = window.innerWidth < 760 ? 1024 : 2048;
+sun.shadow.mapSize.set(shadowRes, shadowRes);
 sun.shadow.normalBias = 0.032;
 sun.shadow.radius = 2.5;
 sun.shadow.bias = -0.0004;
@@ -146,10 +152,17 @@ const rimLight = new T.DirectionalLight(0xffcb94, 0.65);
 rimLight.position.set(18, 16, -16);
 scene.add(rimLight, rimLight.target);
 
-// Build shared palette & 3D world
+// Build shared palette (with PMREM scene.environment) & 3D world
 const softTex = createSoftTexture();
-const palette = createPalette(renderer);
+const palette = createPalette(renderer, scene);
 const world = buildWorld(scene, palette, softTex);
+
+// Non-blocking HDR post-processing init (falls back seamlessly to direct render until ready or on error)
+createPostFX(renderer, scene, camera).then(fx => {
+  postFX = fx;
+  postFX.setEnabled(fxEnabled);
+  postFX.setSize(window.innerWidth, window.innerHeight);
+});
 
 // Shared geometries for VFX (no per-hit geometry allocation)
 const vfxGeo = {
@@ -171,7 +184,15 @@ const particles = [];
 const projectiles = [];
 
 function spawnRing(x, y, z, color, startScale, endScale, dur = 0.42) {
-  const m = new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false, side: T.DoubleSide });
+  const m = new T.MeshBasicMaterial({
+    color: new T.Color(color).multiplyScalar(1.65),
+    transparent: true,
+    opacity: 0.9,
+    blending: T.AdditiveBlending,
+    depthWrite: false,
+    side: T.DoubleSide,
+    toneMapped: false
+  });
   const o = new T.Mesh(vfxGeo.ring, m);
   o.position.set(x, y + 0.08, z);
   o.scale.setScalar(startScale);
@@ -181,12 +202,13 @@ function spawnRing(x, y, z, color, startScale, endScale, dur = 0.42) {
 
 function spawnSlash(x, y, z, heading, color, heavy = false, flip = false, tilt = 0) {
   const m = new T.MeshBasicMaterial({
-    color,
+    color: new T.Color(color).multiplyScalar(1.9),
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.9,
     blending: T.AdditiveBlending,
     depthWrite: false,
-    side: T.DoubleSide
+    side: T.DoubleSide,
+    toneMapped: false
   });
   const o = new T.Mesh(heavy ? vfxGeo.slashHeavy : vfxGeo.slashLight, m);
   o.position.set(x, y + 1.05, z);
@@ -203,11 +225,12 @@ function spawnParticles(x, y, z, color, count = 10, speed = 3.2, size = 0.22, gr
     const sp = speed * (0.35 + Math.random() * 0.85);
     const m = new T.SpriteMaterial({
       map: softTex,
-      color,
+      color: new T.Color(color).multiplyScalar(1.55),
       transparent: true,
       opacity: 0.95,
       blending: T.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      toneMapped: false
     });
     const spMesh = new T.Sprite(m);
     spMesh.position.set(x + (Math.random() - 0.5) * 0.25, y + Math.random() * 0.25, z + (Math.random() - 0.5) * 0.25);
@@ -415,7 +438,7 @@ const player = {
   type: 'hero',
   x: WORLD.bonfire.x,
   z: WORLD.bonfire.z - 2.0,
-  heading: Math.PI * 0.22,
+  heading: Math.PI * 0.14,
   lastX: WORLD.bonfire.x,
   lastZ: WORLD.bonfire.z - 2.0,
   hp: 100,
@@ -499,6 +522,8 @@ let simTime = 0;
 let lastNow = performance.now();
 let hitstop = 0;
 let shake = 0;
+let hurtFlash = 0;
+let parryFlash = 0;
 let wetFactor = 0;
 let dawnFactor = 0;
 let currentArea = '';
@@ -563,6 +588,8 @@ let vigTimer = 0;
 function flashVignette(cls, ms = 260) {
   ui.vignette.classList.remove('hurt', 'parry');
   ui.vignette.classList.add(cls);
+  if (cls === 'hurt') hurtFlash = 1;
+  else if (cls === 'parry') parryFlash = 1;
   clearTimeout(vigTimer);
   vigTimer = setTimeout(() => ui.vignette.classList.remove('hurt', 'parry'), ms);
 }
@@ -690,7 +717,7 @@ function restorePlayerAtBonfire() {
   player.z = WORLD.bonfire.z - 2.0;
   player.lastX = player.x;
   player.lastZ = player.z;
-  player.heading = Math.PI * 0.22;
+  player.heading = Math.PI * 0.14;
   player.o.rotation.y = player.heading;
   player.hit = 0;
   rollTimer = 0;
@@ -1106,20 +1133,23 @@ function fireSpellBolt() {
   const py = getHeight(player.x, player.z) + 1.15;
   const vx = Math.sin(player.heading) * 14.5;
   const vz = Math.cos(player.heading) * 14.5;
-  const mat = new T.MeshBasicMaterial({ color: 0xc9b4ff });
+  const mat = new T.MeshBasicMaterial({ color: new T.Color(0xc9b4ff).multiplyScalar(2.4), toneMapped: false });
   const mesh = new T.Mesh(vfxGeo.orb, mat);
   mesh.position.set(player.x + Math.sin(player.heading) * 0.6, py, player.z + Math.cos(player.heading) * 0.6);
   scene.add(mesh);
   const halo = new T.Sprite(new T.SpriteMaterial({
     map: softTex,
-    color: 0x9b7cff,
+    color: new T.Color(0x9b7cff).multiplyScalar(1.9),
     transparent: true,
     opacity: 0.85,
     blending: T.AdditiveBlending,
-    depthWrite: false
+    depthWrite: false,
+    toneMapped: false
   }));
-  halo.scale.setScalar(1.5);
+  halo.scale.setScalar(1.55);
   mesh.add(halo);
+  const boltLight = new T.PointLight(0xb290ff, 12, 7.8, 2);
+  mesh.add(boltLight);
   projectiles.push({
     o: mesh,
     halo,
@@ -1463,6 +1493,23 @@ function animateActor(a, walking, dt, isPlayer = false) {
     p.needsUpdate = true;
     r.cape.mesh.geometry.computeVertexNormals();
   }
+  if (r.scarf) {
+    const p = r.scarf.mesh.geometry.attributes.position;
+    const b = r.scarf.base;
+    const cols = r.scarf.cols;
+    const gust = walking ? (isPlayer && keys.shift ? 0.52 : 0.34) : 0.10;
+    for (let i = 0; i < p.count; i++) {
+      const v = Math.floor(i / (cols + 1)) / r.scarf.rows;
+      p.setXYZ(
+        i,
+        b[i * 3] - v * gust * 0.45 + Math.sin(t * 7.2 + v * 5.5) * v * 0.085,
+        b[i * 3 + 1] + v * gust * 0.28 + Math.cos(t * 6.4 + v * 4.8) * v * 0.045,
+        b[i * 3 + 2] - v * gust + Math.sin(t * 8.4 + v * 6.8) * v * 0.095
+      );
+    }
+    p.needsUpdate = true;
+    r.scarf.mesh.geometry.computeVertexNormals();
+  }
 
   // Dodge roll tumble
   if (isPlayer && rollTimer > 0) {
@@ -1719,7 +1766,13 @@ function updateAtmosphere(dt) {
 
   scene.background.copy(colSkyDusk).lerp(colSkyWet, wetFactor).lerp(colSkyDawn, dawnFactor);
   scene.fog.color.copy(colFogDusk).lerp(colFogWet, wetFactor).lerp(colFogDawn, dawnFactor);
-  scene.fog.density = T.MathUtils.lerp(T.MathUtils.lerp(0.019, 0.023, wetFactor), 0.012, dawnFactor);
+  scene.fog.density = T.MathUtils.lerp(T.MathUtils.lerp(0.0145, 0.0175, wetFactor), 0.0095, dawnFactor);
+  if (world.skyMat) world.skyMat.uniforms.uDawn.value = dawnFactor;
+  if (world.wetUniform) world.wetUniform.value = 0.26 + wetFactor * 0.74;
+  if (world.mistMat) {
+    world.mistMat.uniforms.uDawn.value = dawnFactor;
+    world.mistMat.uniforms.uOpacity.value = 0.085 * (1 - dawnFactor * 0.55);
+  }
   sun.color.copy(colSunDusk).lerp(colSunDawn, dawnFactor);
   sun.intensity = T.MathUtils.lerp(T.MathUtils.lerp(2.45, 1.65, wetFactor), 2.95, dawnFactor);
   ambient.intensity = T.MathUtils.lerp(T.MathUtils.lerp(0.95, 0.88, wetFactor), 1.12, dawnFactor);
@@ -1741,9 +1794,9 @@ function updateAtmosphere(dt) {
   }
   sfx.updateAmbience(dt, wetFactor, Math.max(0, 1 - nearestFire / 8.5));
 
-  // Subtle flicker on hero hip-lantern (brighter in mist/rain)
+  // Subtle flicker on hero rear-belt hip-lantern (brighter in mist/rain)
   if (player.rig.lanternLight) {
-    player.rig.lanternLight.intensity = (4.8 + wetFactor * 2.2) + Math.sin(simTime * 14) * 0.45;
+    player.rig.lanternLight.intensity = (2.8 + wetFactor * 1.4) + Math.sin(simTime * 14) * 0.30;
   }
 
   // Rising bonfire & brazier ember sparks + gentle chimney smoke wisps (capped for perf)
@@ -1763,6 +1816,10 @@ function updateAtmosphere(dt) {
         scene.add(sp);
         particles.push({ o: sp, vx: 0.28 + Math.random() * 0.16, vy: 0.82 + Math.random() * 0.28, vz: -0.14, g: -0.05, t: 2.6, dur: 2.6, smoke: true });
       }
+    }
+    // Subtle rising HDR crimson ember sparks around enraged Boss Greyridge
+    if (boss && !boss.dead && boss.phase === 2 && Math.random() < dt * 7.5 && Math.hypot(boss.x - camTarget.x, boss.z - camTarget.z) < 22) {
+      spawnParticles(boss.x, getHeight(boss.x, boss.z) + 0.9, boss.z, 0xff4526, 1, 0.9, 0.16, -2.0, 1.0);
     }
   }
 
@@ -1823,6 +1880,7 @@ function updateAtmosphere(dt) {
     r.crystal.position.y = 1.56 + Math.sin(simTime * 2.8 + r.def.x) * 0.14;
     if (r.ring1) r.ring1.rotation.x += dt * 1.8;
     if (r.ring2) r.ring2.rotation.z -= dt * 1.4;
+    if (r.ring3) r.ring3.rotation.y += dt * 1.15;
     r.halo.position.y = r.crystal.position.y;
   }
 
@@ -1918,15 +1976,15 @@ function drawMinimap(obj) {
   mctx.stroke();
 }
 
-// Camera zoom & controls
-let zoomGoal = 1.22;
+// Camera zoom & controls (tuned for 30-deg telephoto PerspectiveCamera)
+let zoomGoal = 1.04;
 function setZoom(val) {
-  zoomGoal = T.MathUtils.clamp(val, 0.9, 2.65);
-  ui.zoomBtn.classList.toggle('active', zoomGoal > 1.5);
-  ui.zoomBtn.textContent = zoomGoal > 1.5 ? '遠景' : '近景';
+  zoomGoal = T.MathUtils.clamp(val, 0.72, 2.25);
+  ui.zoomBtn.classList.toggle('active', zoomGoal > 1.38);
+  ui.zoomBtn.textContent = zoomGoal > 1.38 ? '遠景' : '近景';
 }
-setZoom(1.22);
-ui.zoomBtn.addEventListener('click', () => { sfx.ui(); setZoom(zoomGoal > 1.5 ? 1.12 : 2.08); });
+setZoom(1.04);
+ui.zoomBtn.addEventListener('click', () => { sfx.ui(); setZoom(zoomGoal > 1.38 ? 1.02 : 1.72); });
 renderer.domElement.addEventListener('wheel', e => {
   e.preventDefault();
   setZoom(zoomGoal - e.deltaY * 0.0014);
@@ -1961,6 +2019,12 @@ function togglePause() {
 }
 ui.pauseBtn.addEventListener('click', togglePause);
 ui.resumeBtn.addEventListener('click', togglePause);
+ui.fxToggleBtn?.addEventListener('click', () => {
+  fxEnabled = !fxEnabled;
+  if (postFX) postFX.setEnabled(fxEnabled);
+  ui.fxToggleBtn.textContent = fxEnabled ? '高畫質光暈：開' : '高畫質光暈：關';
+  sfx.ui();
+});
 ui.restartFromPause.addEventListener('click', () => {
   ui.pauseModal.classList.add('hidden');
   respawnPlayer();
@@ -2110,6 +2174,11 @@ resetEnemies(true);
 syncQuest();
 updateHud(true);
 
+function renderFrame() {
+  if (postFX) postFX.render(simTime, dawnFactor, hurtFlash, parryFlash);
+  else renderer.render(scene, camera);
+}
+
 // Main loop
 function loop(now) {
   requestAnimationFrame(loop);
@@ -2119,12 +2188,14 @@ function loop(now) {
   if (mode === 'pause') return;
   if (hitstop > 0) {
     hitstop = Math.max(0, hitstop - rawDt);
-    renderer.render(scene, camera);
+    renderFrame();
     return;
   }
 
   const dt = rawDt;
   simTime += dt;
+  hurtFlash = Math.max(0, hurtFlash - dt * 3.6);
+  parryFlash = Math.max(0, parryFlash - dt * 3.6);
   updateAtmosphere(dt);
 
   if (mode === 'play' && player.hp > 0) {
@@ -2370,33 +2441,39 @@ function loop(now) {
     }
   }
 
-  // Camera follow (gentle slow orbit around bonfire on title screen)
+  // Camera follow (dramatic low-angle courtyard orbit on title screen; telephoto isometric in play)
   const camLerp = 1 - Math.exp(-dt * 6);
   if (mode === 'title') {
-    const desiredZoom = 1.92;
+    const desiredZoom = 0.88;
     camera.zoom += (desiredZoom - camera.zoom) * camLerp;
     camera.updateProjectionMatrix();
-    tmpLerp.set(WORLD.bonfire.x + 0.1, 0.95, WORLD.bonfire.z - 0.8);
+    // Offset target slightly east so hero & bonfire glow prominently beside the centered title card
+    tmpLerp.set(WORLD.bonfire.x + 1.85, 1.45, WORLD.bonfire.z - 0.6);
     camTarget.lerp(tmpLerp, camLerp);
-    const orbit = Math.PI * 0.25 + Math.sin(simTime * 0.14) * 0.35;
-    camera.position.set(camTarget.x + Math.cos(orbit) * 24, camTarget.y + 19, camTarget.z + Math.sin(orbit) * 24);
+    const orbit = Math.PI * 0.44 + Math.sin(simTime * 0.14) * 0.10;
+    camera.position.set(camTarget.x + Math.cos(orbit) * 14.5, camTarget.y + 4.5, camTarget.z + Math.sin(orbit) * 14.5);
   } else {
-    const battleZoom = lockedEnemy ? Math.max(1.45, zoomGoal) : mode === 'bonfire' ? 1.85 : zoomGoal;
+    const battleZoom = lockedEnemy ? Math.max(1.22, zoomGoal) : mode === 'bonfire' ? 1.58 : zoomGoal;
     camera.zoom += (battleZoom - camera.zoom) * camLerp;
     camera.updateProjectionMatrix();
     const mix = lockedEnemy && !lockedEnemy.dead ? 0.26 : 0;
     const tx = player.x + (lockedEnemy ? (lockedEnemy.x - player.x) * mix : 0);
     const tz = player.z + (lockedEnemy ? (lockedEnemy.z - player.z) * mix : 0);
-    tmpLerp.set(tx, getHeight(player.x, player.z) * 0.72 + (camera.zoom - 1) * 0.32, tz);
+    tmpLerp.set(tx, getHeight(player.x, player.z) * 0.72 + (camera.zoom - 0.9) * 0.26, tz);
     camTarget.lerp(tmpLerp, camLerp);
     const j = shake > 0 ? Math.sin(simTime * 95) * shake * 0.38 : 0;
-    camera.position.set(camTarget.x + 17 + j, camTarget.y + 22 + j * 0.45, camTarget.z + 17 - j);
+    camera.position.set(camTarget.x + 19 + j, camTarget.y + 23 + j * 0.45, camTarget.z + 19 - j);
   }
   camera.lookAt(camTarget);
   camera.updateMatrixWorld();
+  if (world.skyDome) world.skyDome.position.set(camera.position.x, 0, camera.position.z);
 
-  sun.target.position.copy(camTarget);
-  sun.position.set(camTarget.x - 15, 29 + camTarget.y * 0.4, camTarget.z + 14);
+  // Texel-snap directional shadow frustum to eliminate shadow shimmer when panning
+  const snap = 48 / sun.shadow.mapSize.x;
+  const sunX = Math.round(camTarget.x / snap) * snap;
+  const sunZ = Math.round(camTarget.z / snap) * snap;
+  sun.target.position.set(sunX, 0, sunZ);
+  sun.position.set(sunX - 15, 29, sunZ + 14);
   rimLight.target.position.copy(camTarget);
   rimLight.position.set(camTarget.x + 18, 16 + camTarget.y * 0.4, camTarget.z - 16);
 
@@ -2415,7 +2492,7 @@ function loop(now) {
   const obj = syncQuest();
   if (mode === 'play') updateHud(false);
   drawMinimap(obj);
-  renderer.render(scene, camera);
+  renderFrame();
 }
 
 requestAnimationFrame(loop);

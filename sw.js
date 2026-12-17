@@ -1,15 +1,17 @@
-const CACHE = 'ashen-hollow-pwa-v4';
+const CACHE = 'ashen-hollow-pwa-v5';
 const ROOT = new URL('./', self.location.href);
-const ENGINE = 'https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js';
+const THREE_PREFIX = 'https://cdn.jsdelivr.net/npm/three@0.160.1/';
+const ENGINE = `${THREE_PREFIX}build/three.module.js`;
 const CORE = [
   './',
   './index.html',
-  './styles.css?v=4',
-  './game.js?v=4',
-  './models.js?v=4',
-  './characters.js?v=4',
-  './textures.js?v=4',
-  './audio.js?v=4',
+  './styles.css?v=5',
+  './game.js?v=5',
+  './models.js?v=5',
+  './characters.js?v=5',
+  './textures.js?v=5',
+  './postfx.js?v=5',
+  './audio.js?v=5',
   './manifest.webmanifest',
   './icons/apple-touch-icon.png',
   './icons/icon-192.png',
@@ -79,8 +81,8 @@ self.addEventListener('fetch', e => {
     return;
   }
 
-  // Cache-first for pinned Three.js CDN module & immutable icons
-  if (r.url === ENGINE || sameScope) {
+  // Cache-first for pinned Three.js CDN modules/addons & immutable icons
+  if (r.url.startsWith(THREE_PREFIX) || sameScope) {
     e.respondWith((async () => {
       const c = await caches.open(CACHE);
       const cached = await c.match(r);

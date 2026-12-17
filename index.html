@@ -29,7 +29,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600&family=Noto+Serif+TC:wght@400;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=4" />
+  <link rel="stylesheet" href="./styles.css?v=5" />
 </head>
 <body>
   <div id="hud">
@@ -202,6 +202,7 @@
       <p style="font-size:12px">提示：在敵人揮擊命中瞬間按下 <b>F</b> 或右鍵可觸發「彈反」，使其破防並承受 1.85 倍重創。滑鼠滾輪可調整遠近視角。</p>
       <div class="modal-actions">
         <button type="button" id="resumeBtn" class="btn-primary">繼續遊戲</button>
+        <button type="button" id="fxToggleBtn" class="btn-secondary">高畫質光暈：開</button>
         <button type="button" id="restartFromPause" class="btn-secondary">返回營火</button>
       </div>
     </article>
@@ -221,7 +222,15 @@
     </article>
   </div>
 
-  <script type="module" src="./game.js?v=4"></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module" src="./game.js?v=5"></script>
   <script>
     setTimeout(() => {
       const b = document.getElementById('start');
