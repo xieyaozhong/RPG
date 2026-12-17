@@ -2,12 +2,13 @@
   "id": "./",
   "name": "暮燼 Ashen Hollow",
   "short_name": "暮燼",
-  "description": "暗黑奇幻魂系動作角色扮演遊戲。",
+  "description": "暗黑奇幻魂系 3D 動作角色扮演遊戲，支援連擊、格擋彈反、篝火升級與離線遊玩。",
   "lang": "zh-Hant",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#10151b",
+  "orientation": "any",
+  "background_color": "#0b1015",
   "theme_color": "#10151b",
   "icons": [
     {
